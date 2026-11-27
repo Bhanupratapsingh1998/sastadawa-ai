@@ -1,0 +1,19 @@
+# Java
+sastadawa-api/target/
+*.class
+# Node
+node_modules/
+sastadawa-ui/dist/
+# IDE
+.idea/
+.vscode/*
+*.iml
+# Local secrets
+.env
+*.local
+# Saved reports (local data)
+sastadawa-api/data/
+# Logs and OS files
+*.log
+Thumbs.db
+.DS_Store
