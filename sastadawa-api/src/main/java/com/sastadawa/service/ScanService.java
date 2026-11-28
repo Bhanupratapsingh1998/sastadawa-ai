@@ -124,7 +124,7 @@ public class ScanService {
                     plural(meds.size(), "medicine") + ("typed".equals(ai.source()) ? " from your message" : ", dosage and duration read"),
                     System.currentTimeMillis() - t).withData(ai.json()));
 
-            // 2. Find generics (catalog only, salt + strength)
+            // 2. Find generics: brand price from the brand catalog, generic from the official list (code, never AI)
             current = 2; currentTitle = FIND;
             t = System.currentTimeMillis();
             steps.publish(scanId, StepEvent.running(2, FIND, "Matching salt, strength, form and release type in the official Jan Aushadhi list"));

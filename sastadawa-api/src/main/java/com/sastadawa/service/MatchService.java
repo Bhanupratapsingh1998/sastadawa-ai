@@ -18,11 +18,11 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Matches a prescribed medicine to the catalog (never to AI-suggested generics). A generic is used only when
- * all four agree: same salt, same strength, same dosage form (tablet / capsule / syrup ...) and same release
- * type (normal vs SR/ER vs DR vs MR). Both sides are normalised first, so "Amoxicillin + Clavulanic Acid
- * 500mg+125mg" matches "Amoxicillin+Clavulanic acid 625mg". If nothing matches we return empty and the UI
- * shows "No generic found".
+ * Finds the prescribed BRAND in the brand catalog (for its price), and normalises medicines so their generic can be
+ * found in the official Jan Aushadhi list. A generic is used only when all four agree: same salt, same strength,
+ * same dosage form (tablet / capsule / syrup ...) and same release type (normal vs SR/ER vs DR vs MR). Both sides
+ * are normalised first, so "Amoxicillin + Clavulanic Acid 500mg+125mg" matches "Amoxicillin+Clavulanic acid 625mg".
+ * If nothing matches the UI shows "No generic found". Matching is plain code, never AI.
  */
 @Service
 public class MatchService {
@@ -119,27 +119,42 @@ public class MatchService {
                 (form.isEmpty() || form.equals(normForm(c.getForm())))
                         && release.equals(effectiveRelease(normSalt(c.getSalt()), normRelease(c.getRelease())));
 
-        // 1. Salt + strength + formulation (the rule shown on every screen)
-        if (!salt.isEmpty() && !strength.isEmpty()) {
-            Optional<Medicine> m = catalog.stream()
-                    .filter(c -> normSalt(c.getSalt()).equals(salt) && sameStrength(strength, normStrength(c.getStrength())))
-                    .filter(sameFormulation)
-                    .findFirst();
-            if (m.isPresent()) return Optional.of(new Match(m.get(), !form.isEmpty()));
-        }
+        // The catalog row gives the BRAND price, so it must be the same brand: another brand with the same salt
+        // (Crocin for Calpol, Pan 40 for Pantocid 40) has a different price. The generic is found separately, by salt.
 
-        // 2. Exact brand name, cross-checked against the catalog so a misread can't slip through:
+        // 1. Exact brand name, cross-checked against the catalog so a misread can't slip through:
         //    strength and formulation must agree and every salt the AI read must be in the catalog salt
         //    (e.g. AI "Calcium Carbonate" for Shelcal 500 = catalog "Calcium + Vitamin D3").
         String brand = normBrand(p.name());
         if (brand.isEmpty()) return Optional.empty();
-        return catalog.stream()
+        Optional<Medicine> exact = catalog.stream()
                 .filter(c -> normBrand(c.getBrandName()).equals(brand))
                 .filter(c -> salt.isEmpty() || saltWithin(salt, normSalt(c.getSalt())))
                 .filter(c -> strength.isEmpty() || sameStrength(strength, normStrength(c.getStrength())))
                 .filter(sameFormulation)
+                .findFirst();
+        if (exact.isPresent()) return Optional.of(new Match(exact.get(), !form.isEmpty()));
+
+        // 2. Same brand written differently ("Augmentin 625 Duo" for Augmentin 625): the brand word must be the same
+        //    AND the full salt, strength and formulation must agree.
+        String family = brandWord(p.name());
+        if (family.isEmpty() || salt.isEmpty() || strength.isEmpty()) return Optional.empty();
+        return catalog.stream()
+                .filter(c -> brandWord(c.getBrandName()).equals(family))
+                .filter(c -> normSalt(c.getSalt()).equals(salt) && sameStrength(strength, normStrength(c.getStrength())))
+                .filter(sameFormulation)
                 .findFirst()
                 .map(c -> new Match(c, !form.isEmpty()));
+    }
+
+    /** The brand word: "Tab. Augmentin 625 Duo" -> "augmentin", "Taxim-O 200" -> "taxim"; "" if there is none. */
+    static String brandWord(String name) {
+        if (name == null) return "";
+        String noPrefix = FORM_PREFIX.matcher(name.trim()).replaceFirst("").toLowerCase(Locale.ROOT);
+        for (String w : noPrefix.split("[^a-z0-9]+")) {
+            if (w.matches("[a-z]{3,}")) return w;
+        }
+        return "";
     }
 
     /** "Tab" / "Tablets" -> "tablet"; unknown forms are compared as written; "" if not given. */

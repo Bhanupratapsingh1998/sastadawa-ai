@@ -11,6 +11,8 @@ public record Prescription(String doctor, String date, List<PrescribedMedicine> 
         doctor = doctor == null ? "" : doctor.trim();
         date = date == null ? "" : date.trim();
         medicines = medicines == null ? List.of()
-                : medicines.stream().filter(m -> m != null && !(m.name().isBlank() && m.salt().isBlank())).toList();
+                : medicines.stream().filter(m -> m != null && !(m.name().isBlank() && m.salt().isBlank()))
+                        .limit(20)   // same limit as typed medicines
+                        .toList();
     }
 }

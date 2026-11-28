@@ -70,7 +70,7 @@ class MatchAndReportTest {
         assertThat(generic(new PrescribedMedicine("Glycomet 500 SR", "Metformin", "500mg", "Tablet", "SR", "", ""))).contains("Metformin SR 500");
         assertThat(generic(new PrescribedMedicine("Glycomet SR 500", "Metformin", "500mg", "Tablet", "", "", ""))).contains("Metformin SR 500");
         // XR is the same extended-release family as SR
-        assertThat(generic(new PrescribedMedicine("Glyciphage XR", "Metformin", "500mg", "Tablet", "XR", "", ""))).contains("Metformin SR 500");
+        assertThat(generic(new PrescribedMedicine("Glycomet XR 500", "Metformin", "500mg", "Tablet", "XR", "", ""))).contains("Metformin SR 500");
         // MR has no generic in the catalog -> no match (no fallback to plain or SR)
         assertThat(generic(new PrescribedMedicine("Metformin MR", "Metformin", "500mg", "Tablet", "MR", "", ""))).isEmpty();
     }
@@ -109,6 +109,22 @@ class MatchAndReportTest {
     }
 
     @Test
+    void anotherBrandNeverLendsItsPrice() {
+        // same salt and strength, different brand: no brand row (its price would be wrong); the generic is still
+        // found from the official list by salt, and the brand price shows as "not in catalog"
+        assertThat(generic(new PrescribedMedicine("Pantocid 40", "Pantoprazole", "40mg", "Tablet", "", "", ""))).isEmpty();
+        assertThat(generic(new PrescribedMedicine("Glyciphage XR", "Metformin", "500mg", "Tablet", "XR", "", ""))).isEmpty();
+        assertThat(generic(new PrescribedMedicine("Pantoprazole 40", "Pantoprazole", "40mg", "Tablet", "", "", ""))).isEmpty();
+        // the same brand written with extra words still finds its row, but only with the full salt and strength
+        assertThat(generic(new PrescribedMedicine("Augmentin 625 Duo Tablet", "Amoxicillin + Clavulanic acid", "625mg", "", "", "", "")))
+                .contains("Amoxyclav 625");
+        assertThat(generic(new PrescribedMedicine("Augmentin 375", "Amoxicillin + Clavulanic acid", "375mg", "", "", "", ""))).isEmpty();
+        assertThat(generic(new PrescribedMedicine("Augmentin Duo", "", "", "", "", "", ""))).isEmpty();
+        assertThat(MatchService.brandWord("Tab. Taxim-O 200")).isEqualTo("taxim");
+        assertThat(MatchService.brandWord("Tab. Pan 40")).isEqualTo("pan");
+    }
+
+    @Test
     void totalsCountMatchedOnly() {
         var items = List.of(
                 ComparisonItem.matched(new PrescribedMedicine("Augmentin 625", "", "", "", ""), catalog.get(0), true),
@@ -141,7 +157,7 @@ class MatchAndReportTest {
 
     @Test
     void geminiParsesObjectAndArrayShapes() {
-        var g = new GeminiService("", "", "m", 30000, 2, "");
+        var g = new GeminiService("", "", "m", 30000, 2, "", 75000);
         var p = g.parse("{\"doctor\":\"Dr X\",\"medicines\":[{\"name\":\"Glycomet 500 SR\",\"salt\":\"Metformin\",\"strength\":\"500mg\",\"form\":\"Tablet\",\"release\":\"SR\"}]}");
         assertThat(p.medicines()).hasSize(1);
         assertThat(p.medicines().get(0).release()).isEqualTo("SR");

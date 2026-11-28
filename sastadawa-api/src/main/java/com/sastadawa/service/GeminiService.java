@@ -36,7 +36,8 @@ public class GeminiService {
             - doctor: the doctor's name and degree as written (e.g. "Dr. A. Mehta, MBBS").
             - date: the prescription date as written.
             - name: the medicine as written, without the form prefix (e.g. "Pan 40", not "Tab. Pan 40"); keep any SR/ER/MR suffix.
-            - salt: the generic salt name (e.g. "Pantoprazole"; for combinations use "+", e.g. "Amoxicillin + Clavulanic acid").
+            - salt: the generic salt name (e.g. "Pantoprazole"; for combinations use "+", e.g. "Amoxicillin + Clavulanic acid"),
+              as written, or the salt of that brand as sold in India. If you are not sure, use "". Never guess a salt.
             - strength: the strength with its unit (e.g. "40mg", "50mcg"). If the unit is not written (e.g. "Glycomet 500"),
               add the standard unit for that medicine (e.g. "500mg"). For combinations give the total if written as one number (e.g. "625mg").
             - form: the dosage form from the prefix as written: "Tablet" (Tab.), "Capsule" (Cap.), "Syrup" (Syp.),
@@ -58,16 +59,20 @@ public class GeminiService {
     private final String model;
     private final int attempts;
     private final List<String> models;
+    /** All retries, models and keys together must finish within this (the chat stream waits 90 s). */
+    private final long totalBudgetMs;
 
     public GeminiService(@Value("${gemini.api-key:}") String apiKey,
                          @Value("${gemini.backup-api-keys:}") String backupKeys,
                          @Value("${gemini.model:gemini-2.5-flash}") String model,
                          @Value("${gemini.timeout-ms:30000}") int timeoutMs,
                          @Value("${gemini.retry-attempts:2}") int attempts,
-                         @Value("${gemini.fallback-models:gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-lite-latest}") String fallbackModels) {
+                         @Value("${gemini.fallback-models:gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-lite-latest}") String fallbackModels,
+                         @Value("${gemini.total-timeout-ms:75000}") long totalBudgetMs) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(10_000);
         factory.setReadTimeout(timeoutMs);
+        this.totalBudgetMs = totalBudgetMs;
         this.attempts = Math.max(1, attempts);
         this.client = RestClient.builder()
                 .baseUrl("https://generativelanguage.googleapis.com")
@@ -85,6 +90,8 @@ public class GeminiService {
             if (!f.isBlank() && !list.contains(f.trim())) list.add(f.trim());
         }
         this.models = List.copyOf(list);
+        log.info("Gemini: {} API key(s) and {} model(s), switched automatically when one fails: {}",
+                apiKeys.size(), models.size(), models);
     }
 
     public boolean isConfigured() {
@@ -136,12 +143,19 @@ public class GeminiService {
             throw new IllegalStateException("Gemini API key is not set (GEMINI_API_KEY in sastadawa-api/.env).");
 
         RuntimeException last = null;
+        long deadline = System.currentTimeMillis() + totalBudgetMs;
         for (int k = 0; k < apiKeys.size(); k++) {
             String key = apiKeys.get(k);
             if (k > 0) log.warn("Switching to Gemini API key #{}", k + 1);
             models:
             for (String m : models) {
                 for (int attempt = 1; attempt <= attempts; attempt++) {   // retry, as per the risk plan
+                    // keys x models x attempts can add up to minutes: stop before the user's screen gives up
+                    if (System.currentTimeMillis() > deadline) {
+                        log.warn("Gemini: gave up after {} ms", totalBudgetMs);
+                        throw new IllegalStateException("The AI service is too slow right now. Please try again in a minute.",
+                                last);
+                    }
                     try {
                         Prescription p = parse(call.apply(key, m));
                         if (k > 0 || !m.equals(model)) log.info("Used key #{} with model {}", k + 1, m);
@@ -208,7 +222,8 @@ public class GeminiService {
 
     private static String describe(RestClientResponseException e) {
         return switch (e.getStatusCode().value()) {
-            case 400, 403 -> "Gemini rejected the request. Check GEMINI_API_KEY and the image format.";
+            // every key was tried before this reaches the user; the log says which key was refused and why
+            case 400, 403 -> "The AI service refused the request (the API keys were not accepted). Please try again later.";
             case 429 -> "The AI service has reached its free daily limit. Please try again later, or add a paid Gemini key.";
             case 500, 502, 503, 504 -> "Gemini is busy right now. Please try again.";
             case 404 -> "The AI model is not available for this key. Please check GEMINI_MODEL / GEMINI_FALLBACK_MODELS.";
