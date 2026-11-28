@@ -125,10 +125,31 @@ export default function Reports() {
   )
 }
 
+/** Small preview of the uploaded prescription; a document icon for PDFs or when no file was kept. */
+function Thumb({ scanId }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <a
+      href={api.fileUrl(scanId)}
+      target="_blank"
+      rel="noreferrer"
+      title="Open uploaded prescription"
+      className="flex h-14 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-200 bg-slate-50"
+    >
+      {failed ? (
+        <FiFileText className="text-xl text-slate-400" aria-hidden />
+      ) : (
+        <img src={api.fileUrl(scanId)} alt="" className="h-full w-full object-cover" onError={() => setFailed(true)} />
+      )}
+    </a>
+  )
+}
+
 function ReportRow({ e, onDelete }) {
   const r = e.result
   return (
     <li className="flex flex-wrap items-center gap-4 px-5 py-4">
+      <Thumb scanId={r.scanId} />
       <Link to={`/result/${r.scanId}`} className="group min-w-0 flex-1">
         <div className="font-semibold group-hover:underline">
           #{r.scanId} <span className="font-normal text-slate-500">· {r.doctor || 'Doctor not readable'}</span>

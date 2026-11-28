@@ -70,6 +70,11 @@ public class ReportStore {
         return e;
     }
 
+    /** The scan ID currently saved for the same prescription, if this one was scanned before. */
+    public Optional<String> previousScanId(ScanResult r) {
+        return Optional.ofNullable(byKey.get(key(r))).map(e -> e.result().scanId());
+    }
+
     /** Replaces the stored result (e.g. after emailing it) without counting a new scan. */
     public synchronized void update(ScanResult r) {
         byKey.values().stream().filter(e -> e.result().scanId().equals(r.scanId())).findFirst()

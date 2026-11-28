@@ -19,6 +19,11 @@ export const api = {
     return http.post('/scan', form).then((r) => r.data.scanId)
   },
 
+  /** Chat: what the agent understood from typed medicines → [{ name, salt, strength, form, release, dosage, duration }] */
+  understand: (text) => http.post('/scan/understand', { text }).then((r) => r.data.medicines),
+  /** Chat: scan the confirmed medicines → scanId */
+  startTyped: (medicines) => http.post('/scan/typed', { medicines }).then((r) => r.data.scanId),
+
   /** Resolves with { status: 'done', result } | { status: 'running' } | { status: 'error', message }. */
   result: (id) =>
     http
@@ -34,11 +39,22 @@ export const api = {
 
   streamUrl: (id) => `/api/scan/${id}/stream`,
   pdfUrl: (id) => `/api/scan/${id}/report.pdf`,
+  /** The prescription photo or PDF the user uploaded for this scan. */
+  fileUrl: (id) => `/api/scan/${id}/file`,
 
   medicines: (q, category) => http.get('/medicines', { params: { q, category } }).then((r) => r.data),
   addMedicine: (m) => http.post('/medicines', m).then((r) => r.data),
+  /** { matchedBy: 'code' | 'auto' | 'none', product, note } */
+  matchPreview: (m) => http.post('/medicines/match-preview', m).then((r) => r.data),
   updateMedicine: (id, m) => http.put(`/medicines/${id}`, m).then((r) => r.data),
   deleteMedicine: (id) => http.delete(`/medicines/${id}`),
+  /** Official Jan Aushadhi list: { info: { total, priced, loadedAt, source }, items: [...] } */
+  janAushadhi: (q, limit = 50) => http.get('/janaushadhi', { params: { q, limit } }).then((r) => r.data),
+  uploadJanAushadhi: (file) => {
+    const form = new FormData()
+    form.append('file', file)
+    return http.post('/janaushadhi/upload', form).then((r) => r.data)
+  },
   uploadCsv: (file, replace) => {
     const form = new FormData()
     form.append('file', file)
@@ -47,13 +63,30 @@ export const api = {
   },
 }
 
-/** Photo previews of scans started in this tab (object URLs), so the workspace can show the prescription. */
+/**
+ * Instant previews of files uploaded in this tab: scanId -> { url (object URL), type (MIME) }.
+ * After a reload the preview comes from the server instead (api.fileUrl).
+ */
 export const scanPhotos = new Map()
 
 /**
  * The scan the user is working on. The Scans tab returns to it until the user starts a New scan,
  * so switching to Catalog or Reports (or reloading) doesn't lose the result.
  */
+/** The agent chat on the Scans page, kept for this browser tab until the user starts a New scan. */
+const CHAT_KEY = 'sastadawa.chat'
+export const chatStore = {
+  load: () => {
+    try {
+      return JSON.parse(sessionStorage.getItem(CHAT_KEY)) ?? []
+    } catch {
+      return []
+    }
+  },
+  save: (messages) => sessionStorage.setItem(CHAT_KEY, JSON.stringify(messages)),
+  clear: () => sessionStorage.removeItem(CHAT_KEY),
+}
+
 const CURRENT_KEY = 'sastadawa.currentScan'
 const listeners = new Set()
 export const currentScan = {

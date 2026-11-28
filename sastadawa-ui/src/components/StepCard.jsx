@@ -114,14 +114,21 @@ export function StepsPanel({ steps, elapsedMs, finished, failed, extractedJson }
         })}
       </ol>
 
-      <div className="mt-5 rounded-xl border border-slate-700/80 bg-slate-900/60 p-3">
-        <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-violet-300">Extracted medicines (JSON)</div>
-        {extractedJson ? (
-          <pre className="max-h-44 overflow-auto font-mono text-[11.5px] leading-[17px] text-slate-300">{prettyJson(extractedJson)}</pre>
-        ) : (
-          <p className="font-mono text-[11.5px] text-slate-500">{failed ? '—' : 'Waiting for the AI agent…'}</p>
-        )}
-      </div>
+      {/* Folded once the scan is done, so the result page stays short; open while it's running */}
+      <details open={!finished} className="group mt-5 rounded-xl border border-slate-700/80 bg-slate-900/60 p-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-[11px] font-bold uppercase tracking-wider text-violet-300">
+          Extracted medicines (JSON)
+          <span className="font-semibold normal-case tracking-normal text-slate-400 group-open:hidden">Show AI output</span>
+          <span className="hidden font-semibold normal-case tracking-normal text-slate-400 group-open:inline">Hide</span>
+        </summary>
+        <div className="mt-2">
+          {extractedJson ? (
+            <pre className="max-h-44 overflow-auto font-mono text-[11.5px] leading-[17px] text-slate-300">{prettyJson(extractedJson)}</pre>
+          ) : (
+            <p className="font-mono text-[11.5px] text-slate-500">{failed ? '—' : 'Waiting for the AI agent…'}</p>
+          )}
+        </div>
+      </details>
     </section>
   )
 }

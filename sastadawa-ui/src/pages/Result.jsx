@@ -1,12 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { FiAlertCircle, FiCheck, FiCheckCircle, FiDownload, FiInfo, FiShield, FiX } from 'react-icons/fi'
+import { FiAlertCircle, FiBarChart2, FiCheck, FiCheckCircle, FiDownload, FiInfo, FiMapPin, FiShield, FiX } from 'react-icons/fi'
 import { FaWhatsapp } from 'react-icons/fa'
 import { StepsPanel } from '../components/StepCard.jsx'
 import PrescriptionCard from '../components/PrescriptionCard.jsx'
-import SavingsTable from '../components/SavingsTable.jsx'
-import { api, currentScan, errorMessage, scanPhotos } from '../api.js'
+import SavingsTable, { quantityText } from '../components/SavingsTable.jsx'
+import NearbyKendras from '../components/NearbyKendras.jsx'
+import { api, currentScan, errorMessage } from '../api.js'
 import { DISCLAIMER, rupees } from '../format.js'
+
+const TABS = [
+  { id: 'prices', label: 'Price comparison', icon: FiBarChart2 },
+  { id: 'buy', label: 'Buy near you', icon: FiMapPin },
+  { id: 'safe', label: 'Why it’s safe', icon: FiShield },
+]
 
 export default function Result() {
   const { id } = useParams()
@@ -14,6 +21,13 @@ export default function Result() {
   const [r, setR] = useState(null)
   const [error, setError] = useState('')
   const [emailOpen, setEmailOpen] = useState(false)
+  // ?tab=buy opens the Buy near you tab (link from the chat)
+  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('tab') === 'buy' ? 'buy' : 'prices'))
+  const tabsRef = useRef(null)
+  const openTab = (t) => {
+    setTab(t)
+    tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   useEffect(() => {
     api
@@ -72,7 +86,7 @@ export default function Result() {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
       <div className="order-2 flex min-w-0 flex-col gap-5 lg:order-1">
-        <PrescriptionCard scanId={r.scanId} photo={scanPhotos.get(id)} doctor={r.doctor} date={r.prescriptionDate} items={r.items} />
+        <PrescriptionCard scanId={r.scanId} doctor={r.doctor} date={r.prescriptionDate} items={r.items} />
         <StepsPanel steps={steps} elapsedMs={r.elapsedMs} finished extractedJson={r.extractedJson} />
       </div>
 
@@ -113,6 +127,18 @@ export default function Result() {
               </span>
               WhatsApp
             </a>
+            {r.matchedCount > 0 && (
+              <a
+                href="#buy-nearby"
+                onClick={(e) => {
+                  e.preventDefault()
+                  openTab('buy')
+                }}
+                className="flex h-11 items-center gap-2 rounded-xl border border-teal-300 bg-brand-soft px-4 text-sm font-bold text-teal-900 hover:bg-teal-100"
+              >
+                <FiMapPin aria-hidden className="text-base" /> Find Kendra
+              </a>
+            )}
           </div>
         </div>
 
@@ -120,8 +146,8 @@ export default function Result() {
         <EmailStatus r={r} />
 
         <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-          <Stat label="Branded total" value={rupees(r.brandTotal)} sub="as prescribed" valueClass="text-red-600" />
-          <Stat label="Generic total" value={rupees(r.genericTotal)} sub="Jan Aushadhi" valueClass="text-emerald-600" />
+          <Stat label="Branded total" value={rupees(r.brandTotal)} sub="for the full course" valueClass="text-red-600" />
+          <Stat label="Generic total" value={rupees(r.genericTotal)} sub="Jan Aushadhi, same course" valueClass="text-emerald-600" />
           <div className="rounded-2xl bg-brand p-4 text-white shadow-sm">
             <div className="text-sm font-medium text-teal-100">You save</div>
             <div className="mt-1 text-[28px] font-extrabold leading-tight">{rupees(r.totalSaving)}</div>
@@ -136,19 +162,54 @@ export default function Result() {
           </div>
         </div>
 
-        {r.matchedCount === 0 && (
+        {r.items.some((i) => i.matched && !i.compared) && (
           <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
-            None of these medicines is in the catalog with the same salt, strength and form, so there is no saving to show. Keep the prescribed medicines.
+            {(() => {
+              const n = r.items.filter((i) => i.matched && !i.compared).length
+              return n === 1
+                ? '1 medicine has a Jan Aushadhi generic, but its brand price isn’t in our catalog yet, so it isn’t counted in the totals.'
+                : `${n} medicines have a Jan Aushadhi generic, but their brand prices aren’t in our catalog yet, so they aren’t counted in the totals.`
+            })()}
           </p>
         )}
 
-        <SavingsTable result={r} />
+        {r.matchedCount === 0 && (
+          <p className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+            None of these medicines is on the Jan Aushadhi list with the same salt, strength and form, so there is no saving to show. Keep the prescribed medicines.
+          </p>
+        )}
 
-        <WhySafe r={r} />
+        <div ref={tabsRef} className="scroll-mt-24">
+          <div role="tablist" aria-label="Report sections" className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100 p-1">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                id={`tab-${t.id}`}
+                aria-selected={tab === t.id}
+                aria-controls={`panel-${t.id}`}
+                onClick={() => setTab(t.id)}
+                className={`flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  tab === t.id ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'
+                }`}
+              >
+                <t.icon aria-hidden className={tab === t.id ? 'text-brand' : ''} />
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="mt-4">
+            {tab === 'prices' && <SavingsTable result={r} />}
+            {tab === 'buy' && <NearbyKendras items={r.items} />}
+            {tab === 'safe' && <WhySafe r={r} />}
+          </div>
+        </div>
 
         <p className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
           <FiAlertCircle className="mt-0.5 shrink-0" aria-hidden />
-          <span>{DISCLAIMER} Prices come from the Jan Aushadhi catalog, never from the AI.</span>
+          <span>{DISCLAIMER} Generic prices and drug codes come from the official Jan Aushadhi Product & MRP List.</span>
         </p>
       </div>
     </div>
@@ -166,14 +227,15 @@ function WhySafe({ r }) {
     ['Same strength', '40 mg stays 40 mg, never a different dose'],
     ['Same dosage form', 'tablet for tablet, capsule for capsule, syrup for syrup'],
     ['Same release type', 'plain stays plain; SR / ER stays extended-release; DR stays delayed-release'],
-    ['Official price list', 'generic name and price come from the Jan Aushadhi catalog, never from the AI'],
+    ['Official price list', 'generic name, price and drug code come from the official Jan Aushadhi Product & MRP List'],
   ]
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <h2 className="flex items-center gap-2 text-base font-bold">
         <FiShield className="text-brand" aria-hidden /> Why you can trust these suggestions
       </h2>
-      <ul className="mt-3 grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+
+      <ul className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
         {checks.map(([title, text]) => (
           <li key={title} className="flex gap-2.5 text-sm">
             <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
@@ -216,8 +278,10 @@ function WhySafe({ r }) {
 function whatsAppText(r) {
   const n = (v) => '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
   const lines = r.items.map((i) =>
-    i.matched
-      ? `• ${i.prescribed} → ${i.generic}: ~${n(i.brandMrp)}~ *${n(i.genericMrp)}* (save ${i.savingPercent}%)`
+    i.matched && !i.compared
+      ? `• ${i.prescribed} → ${i.generic}: *${n(i.genericCost)}*${quantityText(i) ? ` (${quantityText(i)})` : ''}`
+      : i.matched
+      ? `• ${i.prescribed} → ${i.generic}: ~${n(i.brandCost)}~ *${n(i.genericCost)}* (save ${i.savingPercent}%${quantityText(i) ? `, ${quantityText(i)}` : ''})`
       : `• ${i.prescribed}: no generic found, keep as prescribed`,
   )
   const head =

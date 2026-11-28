@@ -1,7 +1,9 @@
 /** ₹ amount with Indian digit grouping; whole rupees show without decimals. */
 export function rupees(value) {
   const n = Number(value ?? 0)
-  return '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 })
+  const paise = Math.round(n * 100) % 100 !== 0
+  // ₹850 stays ₹850; ₹142.5 shows as ₹142.50
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: paise ? 2 : 0, maximumFractionDigits: 2 })
 }
 
 export function seconds(ms) {

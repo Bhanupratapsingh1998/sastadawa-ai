@@ -1,12 +1,19 @@
 import { pct, rupees } from '../format.js'
 
-/** "Branded vs generic, per medicine" table with price bars. Unmatched rows say "No generic found". */
+/**
+ * "Branded vs generic, per medicine" table with price bars. Unmatched rows say "No generic found".
+ * Prices are per tablet × tablets needed for the course (or one brand pack when the course length isn't written),
+ * so packs of different sizes compare fairly.
+ */
 export default function SavingsTable({ result }) {
-  const max = Math.max(1, ...result.items.filter((i) => i.matched).map((i) => Number(i.brandMrp)))
+  const max = Math.max(1, ...result.items.filter((i) => i.compared).map((i) => Number(i.brandCost)))
   return (
     <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-4">
-        <h2 className="text-base font-bold">Branded vs generic, per medicine</h2>
+        <div>
+          <h2 className="text-base font-bold">Branded vs generic, per medicine</h2>
+          <p className="text-xs text-slate-500">Price per tablet × tablets needed for the course</p>
+        </div>
         <div className="flex items-center gap-4 text-xs text-slate-600">
           <Legend color="bg-branded" label="Branded price" />
           <Legend color="bg-generic" label="Generic price" />
@@ -32,27 +39,46 @@ export default function SavingsTable({ result }) {
                 <td className="px-5 py-4">
                   <div className="font-semibold">{i.prescribed}</div>
                   <div className="text-xs text-slate-500">{[i.salt, i.strength].filter(Boolean).join(' ')}</div>
+                  {i.matched && <Quantity item={i} />}
                 </td>
                 {i.matched ? (
                   <>
                     <td className="px-3 py-4">
                       <div>{i.generic}</div>
                       <FormBadge item={i} />
-                      {i.drugCode && <div className="text-xs text-emerald-700">Code {i.drugCode}</div>}
+                      {i.drugCode && <div className="text-xs text-emerald-700">Jan Aushadhi code {i.drugCode}</div>}
                     </td>
-                    <td className="px-3 py-4 text-right font-semibold text-red-600">{rupees(i.brandMrp)}</td>
-                    <td className="px-3 py-4 text-right font-semibold text-emerald-600">{rupees(i.genericMrp)}</td>
+                    <td className="px-3 py-4 text-right">
+                      {i.compared ? (
+                        <>
+                          <div className="font-semibold text-red-600">{rupees(i.brandCost)}</div>
+                          <PerUnit price={i.brandUnitPrice} item={i} />
+                        </>
+                      ) : (
+                        <div className="text-xs text-slate-400">Brand price not in catalog</div>
+                      )}
+                    </td>
+                    <td className="px-3 py-4 text-right">
+                      <div className="font-semibold text-emerald-600">{rupees(i.genericCost)}</div>
+                      <PerUnit price={i.genericUnitPrice} item={i} />
+                    </td>
                     <td className="whitespace-nowrap px-3 py-4 text-right font-bold">
-                      {rupees(i.saving)} <span className="text-xs font-semibold text-emerald-700">{i.savingPercent}%</span>
+                      {i.compared ? (
+                        <>
+                          {rupees(i.saving)} <span className="text-xs font-semibold text-emerald-700">{i.savingPercent}%</span>
+                        </>
+                      ) : (
+                        <span className="text-slate-400">–</span>
+                      )}
                     </td>
-                    <td className="hidden w-[28%] px-5 py-4 lg:table-cell">
-                      <Bars brand={i.brandMrp} generic={i.genericMrp} max={max} />
+                    <td className="hidden w-[26%] px-5 py-4 lg:table-cell">
+                      {i.compared && <Bars brand={i.brandCost} generic={i.genericCost} max={max} />}
                     </td>
                   </>
                 ) : (
                   <td colSpan={5} className="px-3 py-4 text-slate-500">
                     <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">No generic found</span>
-                    <span className="ml-2 text-xs">Not in the catalog with the same salt, strength and form — keep the prescribed medicine.</span>
+                    <span className="ml-2 text-xs">Not on the Jan Aushadhi list with the same salt, strength and form — keep the prescribed medicine.</span>
                   </td>
                 )}
               </tr>
@@ -82,22 +108,32 @@ export default function SavingsTable({ result }) {
               <div className="min-w-0">
                 <div className="font-semibold">{i.prescribed}</div>
                 <div className="text-xs text-slate-500">{i.matched ? `→ ${i.generic}` : [i.salt, i.strength].filter(Boolean).join(' ')}</div>
+                {i.matched && <Quantity item={i} />}
                 {i.matched && <FormBadge item={i} />}
               </div>
               {i.matched ? (
                 <div className="text-right text-sm">
-                  <span className="text-red-600">{rupees(i.brandMrp)}</span>
-                  <span className="mx-1 text-slate-400">→</span>
-                  <span className="font-bold text-emerald-600">{rupees(i.genericMrp)}</span>
-                  <div className="text-xs font-bold text-emerald-700">save {i.savingPercent}%</div>
+                  {i.compared ? (
+                    <>
+                      <span className="text-red-600">{rupees(i.brandCost)}</span>
+                      <span className="mx-1 text-slate-400">→</span>
+                      <span className="font-bold text-emerald-600">{rupees(i.genericCost)}</span>
+                      <div className="text-xs font-bold text-emerald-700">save {i.savingPercent}%</div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-bold text-emerald-600">{rupees(i.genericCost)}</span>
+                      <div className="text-xs text-slate-400">brand price not in catalog</div>
+                    </>
+                  )}
                 </div>
               ) : (
                 <span className="shrink-0 rounded-md bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600">No generic found</span>
               )}
             </div>
-            {i.matched && (
+            {i.compared && (
               <div className="mt-2">
-                <Bars brand={i.brandMrp} generic={i.genericMrp} max={max} />
+                <Bars brand={i.brandCost} generic={i.genericCost} max={max} />
               </div>
             )}
           </li>
@@ -110,6 +146,35 @@ export default function SavingsTable({ result }) {
         </li>
       </ul>
     </section>
+  )
+}
+
+/** "15 tablets for the course" or "1 pack of 15 · course length not written". */
+export function quantityText(i) {
+  // reports saved before per-tablet pricing have no tablet count: say nothing rather than "1 pack of 0"
+  if (!i.quantity) return ''
+  const unit = i.unitWord ?? 'tablet'
+  const n = i.quantity
+  const units = unit === 'ml' || n === 1 ? unit : `${unit}s`
+  if (i.basis === 'course') return `${n} ${units} for the course`
+  return `1 pack of ${n} · course length not written`
+}
+
+function Quantity({ item }) {
+  if (!quantityText(item)) return null
+  return (
+    <div className={`mt-1 text-xs font-medium ${item.basis === 'course' ? 'text-slate-600' : 'text-amber-700'}`}>
+      {quantityText(item)}
+    </div>
+  )
+}
+
+function PerUnit({ price, item }) {
+  if (price == null) return null
+  return (
+    <div className="text-[11px] text-slate-500">
+      {rupees(price)}/{item.unitWord ?? 'tablet'}
+    </div>
   )
 }
 

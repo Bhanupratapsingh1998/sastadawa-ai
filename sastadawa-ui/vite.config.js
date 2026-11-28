@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
-    proxy: { '/api': 'http://localhost:8080' },
+    // API_TARGET lets a second copy point at another backend, e.g. API_TARGET=http://localhost:8081
+    proxy: { '/api': process.env.API_TARGET || 'http://localhost:8080' },
   },
 })

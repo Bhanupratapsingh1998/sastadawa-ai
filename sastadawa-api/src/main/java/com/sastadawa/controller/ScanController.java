@@ -1,5 +1,6 @@
 package com.sastadawa.controller;
 
+import com.sastadawa.model.PrescribedMedicine;
 import com.sastadawa.model.ScanResult;
 import com.sastadawa.service.GeminiService;
 import com.sastadawa.service.MailService;
@@ -68,6 +69,25 @@ public class ScanController {
         return Map.of("scanId", scanId);
     }
 
+    /** Chat: what the agent understood from typed medicines (shown for the user to confirm or edit). */
+    @PostMapping("/scan/understand")
+    public Map<String, Object> understand(@RequestBody Map<String, String> body) {
+        String text = body.getOrDefault("text", "").trim();
+        if (text.isEmpty()) throw new IllegalArgumentException("Type the medicines you take, e.g. \"Pan 40 1-0-0 for 15 days\".");
+        if (text.length() > 1000) throw new IllegalArgumentException("That message is too long. Type up to 1000 characters.");
+        return Map.of("medicines", scanService.understand(text));
+    }
+
+    /** Chat: start a scan of the medicines the user confirmed. */
+    @PostMapping("/scan/typed")
+    public Map<String, String> typed(@RequestBody Map<String, List<PrescribedMedicine>> body) {
+        var meds = body.getOrDefault("medicines", List.of()).stream()
+                .filter(m -> m != null && !(m.name().isBlank() && m.salt().isBlank())).toList();
+        if (meds.isEmpty()) throw new IllegalArgumentException("No medicines to check.");
+        if (meds.size() > 20) throw new IllegalArgumentException("Up to 20 medicines at a time.");
+        return Map.of("scanId", scanService.startTyped(meds));
+    }
+
     @GetMapping(value = "/scan/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@PathVariable String id) {
         var state = scanService.state(id)
@@ -103,6 +123,19 @@ public class ScanController {
         String email = body.getOrDefault("email", "").trim();
         if (!EMAIL.matcher(email).matches()) throw new IllegalArgumentException("Please enter a valid email address.");
         return scanService.email(id, email);
+    }
+
+    /** The prescription photo or PDF that was uploaded for this scan, for the preview. */
+    @GetMapping("/scan/{id}/file")
+    public ResponseEntity<byte[]> uploadedFile(@PathVariable String id) {
+        var file = scanService.uploadedFile(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No uploaded file for this scan"));
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(file.contentType()))
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.inline().filename("prescription-" + id).build().toString())
+                .header(HttpHeaders.CACHE_CONTROL, "private, max-age=3600")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(file.data());
     }
 
     /** Saved reports, one per unique prescription, newest prescription date first. */

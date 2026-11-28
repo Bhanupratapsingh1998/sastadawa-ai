@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { FiPlus } from 'react-icons/fi'
 import { LogoTile } from './AgentLogo.jsx'
-import { api, currentScan } from '../api.js'
+import { api, chatStore, currentScan } from '../api.js'
 
-/** Scans returns to the current scan (if any) until the user starts a New scan. */
-const nav = (current) => [
-  { to: current ? `/result/${current}` : '/', label: 'Scans', match: (p) => p === '/' || p.startsWith('/processing') || p.startsWith('/result') },
+/** Scans is the agent chat, which keeps the conversation until the user starts a New scan. */
+const nav = () => [
+  { to: '/', label: 'Scans', match: (p) => p === '/' || p.startsWith('/processing') || p.startsWith('/result') },
   { to: '/catalog', label: 'Medicine catalog', match: (p) => p.startsWith('/catalog') },
   { to: '/reports', label: 'Reports', match: (p) => p.startsWith('/reports') },
 ]
@@ -14,9 +14,7 @@ const nav = (current) => [
 export default function Header() {
   const { pathname } = useLocation()
   const [online, setOnline] = useState(null)
-  const [current, setCurrent] = useState(currentScan.get)
-  useEffect(() => currentScan.subscribe(setCurrent), [])
-  const NAV = nav(current)
+  const NAV = nav()
 
   useEffect(() => {
     let alive = true
@@ -62,15 +60,16 @@ export default function Header() {
 
         <div className="ml-auto flex items-center gap-3">
           <StatusPill online={online} />
-          {pathname !== '/' && (
-            <Link
+          <Link
               to="/"
-              onClick={() => currentScan.clear()}
+              onClick={() => {
+                currentScan.clear()
+                chatStore.clear()
+              }}
               className="flex items-center gap-1.5 rounded-xl bg-ink px-3.5 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
             >
               <FiPlus aria-hidden /> <span className="hidden sm:inline">New scan</span>
             </Link>
-          )}
         </div>
       </div>
 

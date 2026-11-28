@@ -15,8 +15,9 @@ public record ScanResult(
     public static ScanResult of(String scanId, Instant createdAt, Prescription p, String email,
                                 List<ComparisonItem> items, String extractedJson, String aiSource) {
         var matched = items.stream().filter(ComparisonItem::matched).toList();
-        var brand = matched.stream().map(ComparisonItem::brandMrp).reduce(BigDecimal.ZERO, BigDecimal::add);
-        var generic = matched.stream().map(ComparisonItem::genericMrp).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var compared = items.stream().filter(ComparisonItem::isCompared).toList();   // brand price known
+        var brand = compared.stream().map(ComparisonItem::brandCost).reduce(BigDecimal.ZERO, BigDecimal::add);
+        var generic = compared.stream().map(ComparisonItem::genericCost).reduce(BigDecimal.ZERO, BigDecimal::add);
         var saving = brand.subtract(generic);
         int pct = brand.signum() == 0 ? 0
                 : saving.multiply(BigDecimal.valueOf(100)).divide(brand, 0, RoundingMode.HALF_UP).intValue();

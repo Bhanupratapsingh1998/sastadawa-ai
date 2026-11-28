@@ -18,7 +18,6 @@ import com.lowagie.text.pdf.PdfTemplate;
 import com.lowagie.text.pdf.PdfWriter;
 import com.sastadawa.model.ComparisonItem;
 import com.sastadawa.model.ScanResult;
-import com.sastadawa.model.StepEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -66,7 +65,6 @@ public class ReportService {
 
     private final BaseFont regular;
     private final BaseFont bold;
-    private final BaseFont mono;
     private final String rupee;
 
     public ReportService() {
@@ -84,7 +82,6 @@ public class ReportService {
             rupee = "Rs. ";
             log.info("No TrueType font with the rupee sign found; the PDF will use \"Rs.\"");
         }
-        mono = builtin(BaseFont.COURIER);
     }
 
     public byte[] build(ScanResult r) {
@@ -99,9 +96,8 @@ public class ReportService {
         people(doc, r);
         totals(doc, r);
         comparison(doc, r);
+        disclaimer(doc);   // the safety note stays on page 1, right under the prices
         bars(doc, r);
-        processingLog(doc, r);
-        disclaimer(doc);
 
         doc.close();
         return out.toByteArray();
@@ -154,7 +150,7 @@ public class ReportService {
         t.addCell(labelValue("Prescribed by", blankTo(r.doctor(), "Not readable")));
         t.addCell(labelValue("Prescription date", blankTo(r.prescriptionDate(), fmtDate(r.createdAt()))));
         t.addCell(labelValue("Sent to", blankTo(r.email(), "Not emailed")));
-        t.setSpacingAfter(12);
+        t.setSpacingAfter(8);
         doc.add(t);
     }
 
@@ -164,12 +160,18 @@ public class ReportService {
         t.addCell(box("Generic total", rupee + ScanService.money(r.genericTotal()), null, GREEN_TEXT, GREEN_TEXT, GREEN_BG, GREEN_BORDER));
         t.addCell(box("You save", rupee + ScanService.money(r.totalSaving()), " (" + r.savingPercent() + "%)",
                 Color.WHITE, Color.WHITE, TEAL, TEAL));
-        t.setSpacingAfter(16);
+        t.setSpacingAfter(12);
         doc.add(t);
     }
 
     private void comparison(Document doc, ScanResult r) {
-        doc.add(heading("Medicine-wise comparison"));
+        var title = heading("Medicine-wise comparison");
+        title.setSpacingAfter(2);
+        doc.add(title);
+        var note = new Paragraph("Compared per tablet: price per tablet × tablets needed for the course "
+                + "(one brand pack when the course length isn't written).", font(regular, 8.5f, MUTED));
+        note.setSpacingAfter(8);
+        doc.add(note);
         var t = table(new float[]{17, 26, 21, 12, 11, 13});
         t.setHeaderRows(1);
         for (String h : List.of("Prescribed (brand)", "Salt & strength", "Generic (Jan Aushadhi)", "Branded", "Generic", "Saving")) {
@@ -181,19 +183,22 @@ public class ReportService {
             if (!i.dosage().isBlank() || !i.duration().isBlank()) {
                 name.add(new Chunk("\n" + String.join(" × ", nonBlank(i.dosage(), i.duration())), font(regular, 8, MUTED)));
             }
+            if (i.matched() && !quantityLine(i).isEmpty()) name.add(new Chunk("\n" + quantityLine(i), font(regular, 8, MUTED)));
             t.addCell(grid(name, false, null));
             t.addCell(grid(new Phrase(saltLine(i), font(regular, 9.5f, INK)), false, null));
             if (i.matched()) {
                 var g = new Phrase(i.generic(), font(regular, 9.5f, INK));
                 if (i.drugCode() != null && !i.drugCode().isBlank())
-                    g.add(new Chunk("\nCode " + i.drugCode(), font(regular, 7.5f, GREEN_TEXT)));
+                    g.add(new Chunk("\nJan Aushadhi code " + i.drugCode(), font(regular, 7.5f, GREEN_TEXT)));
                 t.addCell(grid(g, false, null));
-                t.addCell(grid(new Phrase(rupee + ScanService.money(i.brandMrp()), font(regular, 9.5f, INK)), true, null));
-                t.addCell(grid(new Phrase(rupee + ScanService.money(i.genericMrp()), font(regular, 9.5f, INK)), true, null));
-                t.addCell(grid(new Phrase(rupee + ScanService.money(i.getSaving()) + "\n(" + i.getSavingPercent() + "%)",
-                        font(bold, 9.5f, INK)), true, null));
+                t.addCell(grid(i.isCompared() ? priceCell(i.brandCost(), i.getBrandUnitPrice(), i.getUnitWord())
+                        : new Phrase("Brand price\nnot in catalog", font(regular, 8, MUTED)), true, null));
+                t.addCell(grid(priceCell(i.genericCost(), i.getGenericUnitPrice(), i.getUnitWord()), true, null));
+                t.addCell(grid(i.isCompared()
+                        ? new Phrase(rupee + ScanService.money(i.getSaving()) + "\n(" + i.getSavingPercent() + "%)", font(bold, 9.5f, INK))
+                        : new Phrase("–", font(regular, 9.5f, MUTED)), true, null));
             } else {
-                var c = grid(new Phrase("No generic found in catalog", font(regular, 9.5f, MUTED)), false, null);
+                var c = grid(new Phrase("Not on the Jan Aushadhi list with the same salt, strength and form", font(regular, 9.5f, MUTED)), false, null);
                 c.setColspan(4);
                 t.addCell(c);
             }
@@ -205,26 +210,26 @@ public class ReportService {
         t.addCell(grid(new Phrase(rupee + ScanService.money(r.genericTotal()), font(bold, 9.5f, INK)), true, TOTAL_BG));
         t.addCell(grid(new Phrase(rupee + ScanService.money(r.totalSaving()) + "\n(" + r.savingPercent() + "%)",
                 font(bold, 9.5f, INK)), true, TOTAL_BG));
-        t.setSpacingAfter(16);
+        t.setSpacingAfter(10);
         doc.add(t);
     }
 
     private void bars(Document doc, ScanResult r) {
-        var matched = r.items().stream().filter(ComparisonItem::matched).toList();
+        var matched = r.items().stream().filter(ComparisonItem::isCompared).toList();
         if (matched.isEmpty()) return;
-        BigDecimal max = matched.stream().map(ComparisonItem::brandMrp).max(BigDecimal::compareTo).orElse(BigDecimal.ONE);
+        BigDecimal max = matched.stream().map(ComparisonItem::brandCost).max(BigDecimal::compareTo).orElse(BigDecimal.ONE);
         doc.add(heading("Price comparison"));
         var t = table(new float[]{22, 78});
         for (ComparisonItem i : matched) {
             var label = plain(new Paragraph(i.prescribed(), font(bold, 9.5f, INK)), Element.ALIGN_LEFT);
             label.setVerticalAlignment(Element.ALIGN_MIDDLE);
-            label.setPaddingBottom(6);
+            label.setPaddingBottom(3);
             t.addCell(label);
             var bars = new PdfPCell();
             bars.setBorder(Rectangle.NO_BORDER);
-            bars.setPaddingBottom(6);
-            bars.addElement(bar(share(i.brandMrp(), max), RED));
-            bars.addElement(bar(share(i.genericMrp(), max), GREEN));
+            bars.setPaddingBottom(3);
+            bars.addElement(bar(share(i.brandCost(), max), RED));
+            bars.addElement(bar(share(i.genericCost(), max), GREEN));
             t.addCell(bars);
         }
         var legendLabel = plain(new Paragraph(""), Element.ALIGN_LEFT);
@@ -235,44 +240,21 @@ public class ReportService {
         legend.add(new Chunk("■ ", font(regular, 10, GREEN)));
         legend.add(new Chunk("Generic", font(regular, 9, MUTED)));
         t.addCell(plain(new Paragraph(legend), Element.ALIGN_LEFT));
-        t.setSpacingAfter(14);
+        t.setSpacingAfter(8);
         doc.add(t);
-    }
-
-    private void processingLog(Document doc, ScanResult r) {
-        if (r.steps().isEmpty()) return;
-        var inner = table(new float[]{16, 38, 46});
-        DateTimeFormatter hms = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZONE);
-        for (StepEvent s : r.steps()) {
-            inner.addCell(plain(new Paragraph(hms.format(Instant.ofEpochMilli(s.time())), font(mono, 9, new Color(0x334155))), Element.ALIGN_LEFT));
-            inner.addCell(plain(new Paragraph(s.title() + (s.index() == 1 ? " (AI)" : s.index() == 2 ? " (catalog)" : ""),
-                    font(regular, 9, new Color(0x334155))), Element.ALIGN_LEFT));
-            inner.addCell(plain(new Paragraph(s.detail(), font(regular, 9, MUTED)), Element.ALIGN_LEFT));
-        }
-        var outer = table(new float[]{1});
-        var cell = new PdfPCell();
-        cell.setBorder(Rectangle.NO_BORDER);
-        cell.setCellEvent(new RoundBox(Color.WHITE, new Color(0xE2E8F0), 8));
-        cell.setPadding(14);
-        cell.addElement(new Paragraph("Processing log", font(bold, 11, INK)));
-        var spacer = new Paragraph(" ", font(regular, 4, INK));
-        cell.addElement(spacer);
-        cell.addElement(inner);
-        outer.addCell(cell);
-        outer.setSpacingAfter(12);
-        doc.add(outer);
     }
 
     private void disclaimer(Document doc) {
         var t = table(new float[]{1});
         var c = new PdfPCell(new Phrase("Generics have the same salt, strength, dosage form and release type. Please consult "
                 + "your doctor or pharmacist before switching medicines, and check the expiry date on the pack. "
-                + "Prices come from the SastaDawa catalog (Jan Aushadhi list), not from AI.",
+                + "Generic prices and drug codes: official Jan Aushadhi Product & MRP List (janaushadhi.gov.in).",
                 font(regular, 9, AMBER_TEXT)));
         c.setBorder(Rectangle.NO_BORDER);
         c.setCellEvent(new RoundBox(AMBER_BG, AMBER_BORDER, 6));
         c.setPadding(10);
         t.addCell(c);
+        t.setSpacingAfter(10);
         doc.add(t);
     }
 
@@ -409,6 +391,22 @@ public class ReportService {
 
     private static float share(BigDecimal v, BigDecimal max) {
         return max.signum() == 0 ? 0 : v.floatValue() * 100f / max.floatValue();
+    }
+
+    /** "₹230" with "₹15.33/tablet" under it. */
+    private Phrase priceCell(BigDecimal cost, BigDecimal perUnit, String unit) {
+        var p = new Phrase(rupee + ScanService.money(cost), font(regular, 9.5f, INK));
+        if (perUnit != null) p.add(new Chunk("\n" + rupee + perUnit.toPlainString() + "/" + unit, font(regular, 7.5f, MUTED)));
+        return p;
+    }
+
+    /** "15 tablets for the course" or "per strip of 15 (course length not written)". */
+    static String quantityLine(ComparisonItem i) {
+        if (i.quantity() == null || i.quantity() == 0) return "";   // report saved before per-tablet pricing
+        int n = i.quantity();
+        String unit = i.getUnitWord() + (n == 1 || "ml".equals(i.getUnitWord()) ? "" : "s");
+        return "course".equals(i.basis()) ? n + " " + unit + " for the course"
+                : "1 pack of " + n + " (course length not written)";
     }
 
     private static String saltLine(ComparisonItem i) {

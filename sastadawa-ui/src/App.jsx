@@ -1,18 +1,19 @@
-import { Route, Routes, Link } from 'react-router-dom'
+import { Route, Routes, Link, useLocation } from 'react-router-dom'
 import Header from './components/Header.jsx'
-import Upload from './pages/Upload.jsx'
+import AgentChat from './pages/AgentChat.jsx'
 import Processing from './pages/Processing.jsx'
 import Result from './pages/Result.jsx'
 import Catalog from './pages/Catalog.jsx'
 import Reports from './pages/Reports.jsx'
 
 export default function App() {
+  const location = useLocation()
   return (
     <div className="min-h-screen">
       <Header />
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8">
         <Routes>
-          <Route path="/" element={<Upload />} />
+          <Route path="/" element={<AgentChat key={location.key} />} />
           <Route path="/processing/:id" element={<Processing />} />
           <Route path="/result/:id" element={<Result />} />
           <Route path="/catalog" element={<Catalog />} />

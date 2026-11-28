@@ -1,6 +1,9 @@
 package com.sastadawa.service;
 
 import com.sastadawa.model.ComparisonItem;
+import com.sastadawa.model.Medicine;
+import com.sastadawa.model.PrescribedMedicine;
+import com.sastadawa.model.Prescription;
 import com.sastadawa.model.ScanResult;
 import com.sastadawa.model.StepEvent;
 import org.slf4j.Logger;
@@ -47,8 +50,14 @@ public class ScanService {
     private final Map<String, ScanState> scans = new ConcurrentHashMap<>();
     private final AtomicInteger counter;
 
+    private final UploadStore uploads;
+    private final JanAushadhiService janAushadhi;
+
     public ScanService(GeminiService gemini, CatalogService catalog, MatchService matcher, StepPublisher steps,
-                       ReportService report, MailService mail, ExecutorService scanExecutor, ReportStore store) {
+                       ReportService report, MailService mail, ExecutorService scanExecutor, ReportStore store,
+                       UploadStore uploads, JanAushadhiService janAushadhi) {
+        this.uploads = uploads;
+        this.janAushadhi = janAushadhi;
         this.gemini = gemini;
         this.catalog = catalog;
         this.matcher = matcher;
@@ -60,42 +69,67 @@ public class ScanService {
         this.counter = new AtomicInteger(store.maxSequence());   // scan IDs stay unique across restarts
     }
 
+    /** A scan of a prescription photo or PDF. */
     public String start(byte[] image, String mime) {
-        String scanId = "SD-" + LocalDate.now().format(DateTimeFormatter.ofPattern("ddMM"))
-                + "-" + String.format("%04d", counter.incrementAndGet());
+        String scanId = newScanId();
         scans.put(scanId, new ScanState(Status.RUNNING, null, null));
-        executor.submit(() -> process(scanId, image, mime));
+        uploads.save(scanId, image, mime);   // so the preview shows while processing and after a reload
+        executor.submit(() -> process(scanId, "AI agent is reading the photo",
+                () -> gemini.readPrescription(image, mime), "in this photo"));
         return scanId;
     }
 
+    /** Chat, step 1: what the agent understood from typed medicines, for the user to confirm before any pricing. */
+    public List<PrescribedMedicine> understand(String message) {
+        return gemini.readTypedMedicines(message).prescription().medicines();
+    }
+
+    /** Chat, step 2: a scan of the medicines the user confirmed (no photo, no second AI call). */
+    public String startTyped(List<PrescribedMedicine> medicines) {
+        String scanId = newScanId();
+        var prescription = new Prescription("", "", medicines);
+        String json;
+        try {
+            json = new com.fasterxml.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter().writeValueAsString(prescription);
+        } catch (Exception e) {
+            json = "{}";
+        }
+        var read = new GeminiService.AiRead(prescription, json, "typed");
+        scans.put(scanId, new ScanState(Status.RUNNING, null, null));
+        executor.submit(() -> process(scanId, "Reading the medicines you typed", () -> read, "in your message"));
+        return scanId;
+    }
+
+    private String newScanId() {
+        return "SD-" + LocalDate.now().format(DateTimeFormatter.ofPattern("ddMM"))
+                + "-" + String.format("%04d", counter.incrementAndGet());
+    }
+
     /** Runs the 4 steps. Nothing is emailed here: the user sends the report from the result page if they want to. */
-    void process(String scanId, byte[] image, String mime) {
+    void process(String scanId, String readingDetail, java.util.function.Supplier<GeminiService.AiRead> reader, String where) {
         long t0 = System.currentTimeMillis();
         Instant createdAt = Instant.now();
         int current = 1;
         String currentTitle = READ;
         try {
-            // 1. Read prescription (the only AI step)
+            // 1. Read the medicines (the only AI step: the photo, or the typed message already understood)
             long t = System.currentTimeMillis();
-            steps.publish(scanId, StepEvent.running(1, READ, "AI agent is reading the photo"));
-            var ai = gemini.readPrescription(image, mime);
+            steps.publish(scanId, StepEvent.running(1, READ, readingDetail));
+            var ai = reader.get();
             var meds = ai.prescription().medicines();
             if (meds.isEmpty())
-                throw new IllegalStateException("No medicines found in this photo. Please upload a clear photo of the prescription.");
+                throw new IllegalStateException("No medicines found " + where + ". "
+                        + ("in this photo".equals(where) ? "Please upload a clear photo of the prescription." : "Try e.g. \"Pan 40 1-0-0 for 15 days\"."));
             steps.publish(scanId, StepEvent.done(1, READ,
-                    plural(meds.size(), "medicine") + ", dosage and duration read",
+                    plural(meds.size(), "medicine") + ("typed".equals(ai.source()) ? " from your message" : ", dosage and duration read"),
                     System.currentTimeMillis() - t).withData(ai.json()));
 
             // 2. Find generics (catalog only, salt + strength)
             current = 2; currentTitle = FIND;
             t = System.currentTimeMillis();
-            steps.publish(scanId, StepEvent.running(2, FIND, "Matching salt, strength, form and release type in the Jan Aushadhi catalog"));
+            steps.publish(scanId, StepEvent.running(2, FIND, "Matching salt, strength, form and release type in the official Jan Aushadhi list"));
             var all = catalog.all();
-            List<ComparisonItem> items = meds.stream()
-                    .map(m -> matcher.match(m, all)
-                            .map(g -> ComparisonItem.matched(m, g.medicine(), g.formWritten()))
-                            .orElse(ComparisonItem.noMatch(m)))
-                    .toList();
+            List<ComparisonItem> items = meds.stream().map(m -> compare(m, all)).toList();
             long matched = items.stream().filter(ComparisonItem::matched).count();
             steps.publish(scanId, StepEvent.done(2, FIND,
                     matched + " of " + items.size() + " matched by salt, strength and form", System.currentTimeMillis() - t));
@@ -121,6 +155,8 @@ public class ScanService {
             ScanResult finalResult = result.withEmail("", "skipped")
                     .withSteps(doneSteps(steps.steps(scanId)), System.currentTimeMillis() - t0);
             scans.put(scanId, new ScanState(Status.DONE, finalResult, null));
+            // same prescription scanned again: its report now points to this scan, so the old upload goes
+            store.previousScanId(finalResult).filter(old -> !old.equals(scanId)).ifPresent(uploads::delete);
             store.save(finalResult);
             steps.done(scanId);
         } catch (Exception e) {
@@ -128,11 +164,33 @@ public class ScanService {
             String message = e.getMessage() == null ? "Something went wrong" : e.getMessage();
             steps.publish(scanId, StepEvent.error(current, currentTitle, message));
             scans.put(scanId, new ScanState(Status.ERROR, null, message));
+            uploads.delete(scanId);   // nothing saved for a failed scan
             steps.error(scanId, message);
         }
     }
 
     /** This session's scans first, then saved reports (so result links keep working after a restart). */
+    /**
+     * One prescribed medicine:
+     *  1. the brand from our catalog (brand MRP and pack; its salt/strength/form are curated, so they beat the AI's reading)
+     *  2. the generic from the official Jan Aushadhi list: by the catalog row's drug code, else by salt + strength + form + release
+     *  3. if the official list has nothing, the catalog's own generic columns (if filled), else "No generic found"
+     */
+    ComparisonItem compare(PrescribedMedicine p, List<Medicine> catalogRows) {
+        var brand = matcher.match(p, catalogRows);
+        Medicine brandRow = brand.map(MatchService.Match::medicine).orElse(null);
+        boolean formWritten = brand.map(MatchService.Match::formWritten)
+                .orElseGet(() -> !matcher.identity(p).form().isEmpty());
+
+        // same lookup as the catalog page, so both always show the same official generic
+        var generic = brandRow != null ? catalog.genericFor(brandRow) : janAushadhi.find(matcher.identity(p));
+
+        if (generic.isPresent()) return ComparisonItem.fromJanAushadhi(p, brandRow, generic.get(), formWritten);
+        if (brandRow != null && brandRow.getGenericMrp() != null && brandRow.getGenericName() != null)
+            return ComparisonItem.matched(p, brandRow, formWritten);
+        return ComparisonItem.noMatch(p);
+    }
+
     public Optional<ScanState> state(String scanId) {
         ScanState live = scans.get(scanId);
         if (live != null) return Optional.of(live);
@@ -156,8 +214,13 @@ public class ScanService {
         return updated;
     }
 
+    public Optional<UploadStore.StoredFile> uploadedFile(String scanId) {
+        return uploads.find(scanId);
+    }
+
     public boolean delete(String scanId) {
         scans.remove(scanId);
+        uploads.delete(scanId);
         return store.delete(scanId);
     }
 

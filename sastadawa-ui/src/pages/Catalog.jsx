@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FiEdit2, FiPlus, FiSearch, FiTrash2, FiUpload, FiX } from 'react-icons/fi'
 import { api, errorMessage } from '../api.js'
+import JanAushadhiList from '../components/JanAushadhiList.jsx'
 import { rupees } from '../format.js'
 
 const BASE_CATEGORIES = ['Antibiotic', 'Gastro', 'Pain & fever', 'Diabetes', 'Heart & BP', 'Thyroid', 'Vitamins']
-const EMPTY = { brandName: '', manufacturer: '', salt: '', strength: '', form: 'Tablet', release: 'IR', pack: '', category: '', brandMrp: '', genericName: '', genericMrp: '', drugCode: '' }
+const EMPTY = { brandName: '', manufacturer: '', salt: '', strength: '', form: 'Tablet', release: 'IR', pack: '', brandPackSize: '', category: '', brandMrp: '', drugCode: '' }
 const FORMS = ['Tablet', 'Capsule', 'Syrup', 'Suspension', 'Injection', 'Drops', 'Cream', 'Ointment', 'Gel', 'Inhaler', 'Sachet']
 const RELEASES = [
   ['IR', 'Normal (IR)'],
@@ -22,6 +23,8 @@ export default function Catalog() {
   const [csvOpen, setCsvOpen] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  // brands | official; /catalog?view=official opens the official list directly
+  const [view, setView] = useState(() => (new URLSearchParams(window.location.search).get('view') === 'official' ? 'official' : 'brands'))
 
   const loadAll = useCallback(() => api.medicines().then(setAll).catch((e) => setError(errorMessage(e))), [])
   useEffect(() => {
@@ -47,7 +50,7 @@ export default function Catalog() {
     return ['All', ...BASE_CATEGORIES, ...extra]
   }, [all])
 
-  const avgSaving = all.length ? Math.round(all.reduce((s, m) => s + m.savingPercent, 0) / all.length) : 0
+  const manufacturers = new Set(all.map((m) => m.manufacturer).filter(Boolean)).size
   const usedCategories = [...new Set(all.map((m) => m.category).filter(Boolean))]
 
   return (
@@ -56,10 +59,10 @@ export default function Catalog() {
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight sm:text-[28px]">Medicine catalog</h1>
           <p className="mt-0.5 text-slate-600">
-            Brand → Jan Aushadhi generic lookup, matched by salt, strength, form and release type after the AI agent reads the prescription
+            Brand catalog: brand names and brand prices · Official Jan Aushadhi list: generic names and prices
           </p>
         </div>
-        <div className="flex gap-2.5">
+        <div className={`flex gap-2.5 ${view === 'official' ? 'invisible' : ''}`}>
           <button
             onClick={() => setCsvOpen(true)}
             className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold hover:bg-slate-50"
@@ -75,13 +78,37 @@ export default function Catalog() {
         </div>
       </div>
 
-      <div className="mt-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
+      <div role="tablist" aria-label="Catalog view" className="mt-5 inline-flex rounded-xl bg-slate-100 p-1">
+        {[
+          ['brands', 'Brand catalog'],
+          ['official', 'Official Jan Aushadhi list'],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => setView(id)}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold ${view === id ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {view === 'official' ? (
+        <div className="mt-5">
+          <JanAushadhiList />
+        </div>
+      ) : (
+      <>
+      <div className="mt-5 grid grid-cols-2 gap-4 xl:grid-cols-4">
         <Stat label="Medicines in catalog" value={all.length} sub="source: medicines.csv" />
         <Stat label="Categories" value={usedCategories.length} sub={usedCategories.slice(0, 3).join(', ').toLowerCase() + (usedCategories.length > 3 ? '…' : '')} />
         <div className="rounded-2xl bg-brand p-4 text-white shadow-sm">
-          <div className="text-sm font-medium text-teal-100">Average savings</div>
-          <div className="mt-1 text-[28px] font-extrabold leading-tight">{avgSaving}%</div>
-          <div className="text-xs text-teal-100">generic vs branded MRP</div>
+          <div className="text-sm font-medium text-teal-100">Manufacturers</div>
+          <div className="mt-1 text-[28px] font-extrabold leading-tight">{manufacturers}</div>
+          <div className="text-xs text-teal-100">brand makers in the catalog</div>
         </div>
         <Stat label="Match rule" value={<span className="text-lg">Salt + strength + form</span>} sub="and release type · never brand name alone" />
       </div>
@@ -121,16 +148,15 @@ export default function Catalog() {
         {error && <p className="border-b border-red-100 bg-red-50 px-4 py-2.5 text-sm text-red-700">{error}</p>}
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-sm">
+          <table className="w-full min-w-[760px] text-sm">
             <thead className="bg-slate-50 text-left text-xs font-semibold text-slate-600">
               <tr>
                 <th className="px-5 py-3 font-semibold">Brand</th>
                 <th className="px-3 py-3 font-semibold">Salt & strength</th>
                 <th className="px-3 py-3 font-semibold">Category</th>
-                <th className="px-3 py-3 font-semibold">Generic (Jan Aushadhi)</th>
+                <th className="px-3 py-3 font-semibold">Pack</th>
                 <th className="px-3 py-3 text-right font-semibold">Brand MRP</th>
-                <th className="px-3 py-3 text-right font-semibold">Generic MRP</th>
-                <th className="px-3 py-3 font-semibold">Savings</th>
+                <th className="px-3 py-3 text-right font-semibold">Price per unit</th>
                 <th className="px-5 py-3 text-right font-semibold">Edit</th>
               </tr>
             </thead>
@@ -155,20 +181,12 @@ export default function Catalog() {
                   <td className="px-3 py-3">
                     {m.category && <span className="rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">{m.category}</span>}
                   </td>
-                  <td className="px-3 py-3">
-                    <div className="font-semibold">{m.genericName}</div>
-                    <div className="text-xs font-medium text-emerald-700">Jan Aushadhi{m.drugCode ? ` · ${m.drugCode}` : ''}</div>
+                  <td className="px-3 py-3 text-slate-600">
+                    {m.pack}
+                    {m.brandPackSize ? <div className="text-xs text-slate-400">{m.brandPackSize} units</div> : null}
                   </td>
                   <td className="px-3 py-3 text-right font-semibold text-red-600">{rupees(m.brandMrp)}</td>
-                  <td className="px-3 py-3 text-right font-semibold text-emerald-600">{rupees(m.genericMrp)}</td>
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-3">
-                      <div className="h-2 w-28 rounded-full bg-slate-200">
-                        <div className="h-full rounded-full bg-generic" style={{ width: `${m.savingPercent}%` }} />
-                      </div>
-                      <span className="font-bold text-emerald-700">{m.savingPercent}%</span>
-                    </div>
-                  </td>
+                  <td className="px-3 py-3 text-right text-slate-600">{rupees(Number(m.brandUnitPrice).toFixed(2))}</td>
                   <td className="px-5 py-3 text-right">
                     <button
                       onClick={() => setEditing(m)}
@@ -182,7 +200,7 @@ export default function Catalog() {
               ))}
               {!loading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={8} className="px-5 py-10 text-center text-slate-500">
+                  <td colSpan={7} className="px-5 py-10 text-center text-slate-500">
                     No medicines match “{q || category}”.
                   </td>
                 </tr>
@@ -197,6 +215,9 @@ export default function Catalog() {
           <span>Sample prices for demo · replace with the Jan Aushadhi product list</span>
         </div>
       </section>
+
+      </>
+      )}
 
       {editing && (
         <MedicineForm
@@ -273,7 +294,11 @@ function MedicineForm({ initial, categories, onClose, onSaved }) {
     e.preventDefault()
     setBusy(true)
     setError('')
-    const body = { ...m, brandMrp: Number(m.brandMrp), genericMrp: Number(m.genericMrp) }
+    const body = {
+      ...m,
+      brandMrp: Number(m.brandMrp),
+      brandPackSize: m.brandPackSize ? Number(m.brandPackSize) : null,
+    }
     try {
       if (isNew) await api.addMedicine(body)
       else await api.updateMedicine(m.id, body)
@@ -296,64 +321,98 @@ function MedicineForm({ initial, categories, onClose, onSaved }) {
     }
   }
 
+  // Live preview of the official generic this brand will use (same lookup as a scan)
+  const [preview, setPreview] = useState(null)
+  const [checking, setChecking] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setChecking(true)
+      api
+        .matchPreview({ salt: m.salt, strength: m.strength, form: m.form, release: m.release, drugCode: m.drugCode })
+        .then(setPreview)
+        .catch(() => setPreview(null))
+        .finally(() => setChecking(false))
+    }, 400)
+    return () => clearTimeout(t)
+  }, [m.salt, m.strength, m.form, m.release, m.drugCode])
+
+  const perUnit = Number(m.brandMrp) > 0 && Number(m.brandPackSize) > 0 ? Number(m.brandMrp) / Number(m.brandPackSize) : null
+  const generic = preview?.product
+  const genericPerUnit = generic ? Number(generic.unitPrice) : null
+  const savingPct = perUnit && genericPerUnit != null ? Math.round(((perUnit - genericPerUnit) * 100) / perUnit) : null
+
   return (
-    <Dialog title={isNew ? 'Add medicine' : `Edit ${initial.brandName}`} onClose={onClose}>
-      <form onSubmit={save} className="grid grid-cols-2 gap-3">
-        <Field label="Brand name" value={m.brandName} onChange={set('brandName')} required placeholder="Pan 40" />
-        <Field label="Manufacturer" value={m.manufacturer} onChange={set('manufacturer')} placeholder="Alkem" />
-        <Field label="Salt" value={m.salt} onChange={set('salt')} required placeholder="Pantoprazole" />
-        <Field label="Strength" value={m.strength} onChange={set('strength')} required placeholder="40mg" />
-        <label className="text-sm">
-          <span className="font-medium text-slate-700">Dosage form</span>
-          <select
-            value={m.form}
-            onChange={set('form')}
-            required
-            className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
-          >
-            <option value="">Choose…</option>
-            {FORMS.map((f) => (
-              <option key={f}>{f}</option>
-            ))}
-          </select>
-        </label>
-        <label className="text-sm">
-          <span className="font-medium text-slate-700">Release type</span>
-          <select
-            value={m.release || 'IR'}
-            onChange={set('release')}
-            className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
-          >
-            {RELEASES.map(([v, label]) => (
-              <option key={v} value={v}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Field label="Pack" value={m.pack} onChange={set('pack')} placeholder="Strip of 15" />
-        <label className="text-sm">
-          <span className="font-medium text-slate-700">Category</span>
-          <input
-            list="categories"
-            value={m.category}
-            onChange={set('category')}
-            className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
-          />
-          <datalist id="categories">
-            {categories.map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-        </label>
-        <Field label="Brand MRP (₹)" type="number" min="0.01" step="0.01" value={m.brandMrp} onChange={set('brandMrp')} required />
-        <Field label="Generic MRP (₹)" type="number" min="0" step="0.01" value={m.genericMrp} onChange={set('genericMrp')} required />
-        <Field label="Generic name (Jan Aushadhi)" value={m.genericName} onChange={set('genericName')} required placeholder="Pantoprazole 40" />
-        <Field label="Jan Aushadhi drug code" value={m.drugCode ?? ''} onChange={set('drugCode')} placeholder="from the official list" />
+    <Dialog title={isNew ? 'Add brand medicine' : `Edit ${initial.brandName}`} onClose={onClose}>
+      <form onSubmit={save} className="space-y-5">
+        <FormSection title="1. Brand" hint="As printed on the strip">
+          <Field label="Brand name" value={m.brandName} onChange={set('brandName')} required placeholder="Pan 40" />
+          <Field label="Manufacturer" value={m.manufacturer} onChange={set('manufacturer')} placeholder="Alkem" />
+          <label className="text-sm">
+            <span className="font-medium text-slate-700">Category</span>
+            <input
+              list="categories"
+              value={m.category}
+              onChange={set('category')}
+              placeholder="Gastro"
+              className="mt-1 h-10 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
+            />
+            <datalist id="categories">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+        </FormSection>
 
-        {error && <p className="col-span-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+        <FormSection title="2. Composition" hint="Used to find the same generic">
+          <Field label="Salt" value={m.salt} onChange={set('salt')} required placeholder="Pantoprazole" />
+          <Field label="Strength" value={m.strength} onChange={set('strength')} required placeholder="40mg" />
+          <label className="text-sm">
+            <span className="font-medium text-slate-700">Dosage form</span>
+            <select
+              value={m.form}
+              onChange={set('form')}
+              required
+              className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
+            >
+              <option value="">Choose…</option>
+              {FORMS.map((f) => (
+                <option key={f}>{f}</option>
+              ))}
+            </select>
+          </label>
+          <label className="text-sm">
+            <span className="font-medium text-slate-700">Release type</span>
+            <select
+              value={m.release || 'IR'}
+              onChange={set('release')}
+              className="mt-1 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
+            >
+              {RELEASES.map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </FormSection>
 
-        <div className="col-span-2 mt-2 flex items-center gap-2">
+        <FormSection title="3. Brand price" hint={perUnit ? `= ${rupees(perUnit.toFixed(2))} per unit` : 'MRP printed on the pack'}>
+          <Field label="Brand MRP (₹)" type="number" min="0.01" step="0.01" value={m.brandMrp} onChange={set('brandMrp')} required placeholder="230" />
+          <Field label="Units in the pack" type="number" min="1" step="1" value={m.brandPackSize ?? ''} onChange={set('brandPackSize')} required placeholder="15" />
+          <Field label="Pack (as written)" value={m.pack} onChange={set('pack')} placeholder="Strip of 15" />
+        </FormSection>
+
+        <FormSection title="4. Jan Aushadhi generic" hint="From the official list, not typed here">
+          <Field label="Drug code (optional)" value={m.drugCode ?? ''} onChange={set('drugCode')} placeholder="empty = match automatically" inputMode="numeric" />
+          <div className="sm:col-span-2">
+            <MatchPreviewCard preview={preview} checking={checking} savingPct={savingPct} />
+          </div>
+        </FormSection>
+
+        {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
+
+        <div className="flex items-center gap-2 border-t border-slate-100 pt-4">
           {!isNew && (
             <button type="button" onClick={remove} disabled={busy} className="flex items-center gap-1.5 rounded-xl px-3 py-2.5 text-sm font-semibold text-red-600 hover:bg-red-50">
               <FiTrash2 aria-hidden /> Delete
@@ -363,11 +422,66 @@ function MedicineForm({ initial, categories, onClose, onSaved }) {
             Cancel
           </button>
           <button disabled={busy} className="rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-dark disabled:opacity-60">
-            {busy ? 'Saving…' : 'Save'}
+            {busy ? 'Saving…' : isNew ? 'Add brand' : 'Save'}
           </button>
         </div>
       </form>
     </Dialog>
+  )
+}
+
+function FormSection({ title, hint, children }) {
+  return (
+    <fieldset>
+      <legend className="flex w-full items-baseline justify-between gap-2">
+        <span className="text-sm font-bold text-slate-800">{title}</span>
+        {hint && <span className="text-xs text-slate-500">{hint}</span>}
+      </legend>
+      <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
+    </fieldset>
+  )
+}
+
+/** Shows which official generic the brand will use, or why there is none. */
+function MatchPreviewCard({ preview, checking, savingPct }) {
+  if (!preview) {
+    return (
+      <p className="rounded-xl border border-dashed border-slate-300 px-3 py-3 text-sm text-slate-500">
+        {checking ? 'Checking the official list…' : 'Enter the salt and strength to find the generic.'}
+      </p>
+    )
+  }
+  const p = preview.product
+  if (!p) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-900">
+        <div className="font-semibold">⚠ No Jan Aushadhi generic</div>
+        <div className="mt-0.5 text-xs">{preview.note}</div>
+        <div className="mt-1 text-xs text-amber-800">You can still add the brand: scans will show “No generic found” for it.</div>
+      </div>
+    )
+  }
+  return (
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3 text-sm">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs font-semibold text-emerald-800">
+            ✓ {preview.matchedBy === 'code' ? 'Pinned by drug code' : 'Matched automatically by salt, strength, form and release'}
+          </div>
+          <div className="mt-0.5 font-semibold text-slate-900">{p.genericName}</div>
+          <div className="text-xs text-slate-600">
+            code {p.drugCode} · {rupees(p.mrp)} for {p.unitSize} · {rupees(Number(p.unitPrice).toFixed(2))} per unit
+          </div>
+          {preview.note && <div className="mt-1 text-xs text-amber-800">{preview.note}</div>}
+        </div>
+        {savingPct != null && (
+          <div className="shrink-0 rounded-lg bg-white px-2.5 py-1.5 text-center">
+            <div className="text-lg font-extrabold leading-none text-emerald-700">{savingPct}%</div>
+            <div className="text-[10px] text-slate-500">cheaper / unit</div>
+          </div>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -415,7 +529,7 @@ function CsvDialog({ onClose, onDone }) {
         <form onSubmit={upload}>
           <p className="text-sm text-slate-600">Same columns as medicines.csv:</p>
           <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-100 p-3 font-mono text-[11.5px] text-slate-700">
-            brandName,manufacturer,salt,strength,form,release,pack,category,brandMrp,genericName,genericMrp,drugCode
+            brandName,manufacturer,salt,strength,form,release,pack,brandPackSize,category,brandMrp,drugCode
           </pre>
           <input
             type="file"

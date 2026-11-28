@@ -75,15 +75,48 @@ A generic is suggested only when **all four** match the catalog; otherwise the r
 - Not checked by the app: manufacturer quality (relies on the Jan Aushadhi scheme — PMBI states WHO-GMP suppliers and
   NABL batch testing; confirm the wording on janaushadhi.gov.in) and expiry date (checked on the pack at purchase).
 
+## Official Jan Aushadhi list (generic prices)
+
+Generic names, MRPs, pack sizes and drug codes come from the official **Product & MRP List**
+(janaushadhi.gov.in → Product Portfolio → Product & MRP List → Download Files, CSV).
+
+- Bundled copy: `sastadawa-api/src/main/resources/janaushadhi-products.csv` (2,453 products, 27 Nov 2026).
+- Update: Catalog → **Official Jan Aushadhi list** → *Upload newer list*. The upload is kept in
+  `data/janaushadhi-products.csv` and used after a restart. Products with MRP 0 ("under process") are skipped.
+- Each official name is parsed into salt, strength, form and release type
+  (e.g. "Metformin Hydrochloride Prolonged release Tablets IP 500 mg" → metformin, 500mg, tablet, ER).
+- Matching a prescribed medicine:
+  1. our **brand catalog** gives the brand MRP and pack (and curated salt/strength/form);
+  2. the generic is the official product with the catalog row's `drugCode`, else the cheapest official product with the
+     same salt + strength + form + release type;
+  3. a medicine whose brand isn't in our catalog still gets its official generic, shown with
+     "brand price not in catalog" and left out of the totals.
+- Pantoprazole-type medicines (PPIs) are always gastro-resistant, so that label doesn't count as a different release type.
+
+## Savings calculation (per tablet)
+
+Packs differ in size (a brand strip of 15 vs a Jan Aushadhi pack of 10), so prices are compared **per tablet**:
+
+```
+price per tablet = pack MRP ÷ pack size                      (brand and generic separately)
+tablets needed   = per day (1-0-1 = 2, BD = 2, TDS = 3, OD/HS = 1) × days (5d, 2 weeks = 14, 1 month = 30)
+cost             = price per tablet × tablets needed          (brand and generic)
+saving           = brand cost − generic cost
+```
+
+Example: Pan 40, 1-0-0 × 15 days = 15 tablets. Brand ₹230/15 = ₹15.33 → ₹230; generic ₹25/10 = ₹2.50 → ₹37.50;
+saving ₹192.50 (84%). When the course length isn't written (SOS, no duration), one brand pack is compared with the
+same number of generic tablets, and the row says "course length not written". Totals add up matched medicines only.
+
 ## Catalog CSV
 
 ```
-brandName,manufacturer,salt,strength,form,release,pack,category,brandMrp,genericName,genericMrp,drugCode
-Pan 40,Alkem,Pantoprazole,40mg,Tablet,IR,Strip of 15,Gastro,230,Pantoprazole 40,25,
-Glycomet SR 500,USV,Metformin,500mg,Tablet,SR,Strip of 15,Diabetes,90,Metformin SR 500,15,
+brandName,manufacturer,salt,strength,form,release,pack,brandPackSize,category,brandMrp,drugCode
+Pan 40,Alkem,Pantoprazole,40mg,Tablet,DR,Strip of 15,15,Gastro,230,212
+Glycomet SR 500,USV,Metformin,500mg,Tablet,SR,Strip of 15,15,Diabetes,90,372
 ```
 
-`form` is required; `release` defaults to `IR`.
+The brand catalog holds **only the brand side**. `form` is required; `release` defaults to `IR`; `brandPackSize` is units per brand pack (if missing, the number in `pack` is used). `drugCode` is optional: it pins the exact official Jan Aushadhi product; leave it empty to match by salt + strength + form + release type. The generic name, MRP and pack size are never stored here: they are read live from the official list.
 
 The 11 rows in `sastadawa-api/src/main/resources/medicines.csv` use **sample prices** (the UI designs' values, plus a sample Glycomet SR row).
 Replace them with real MRPs and drug codes from the official Jan Aushadhi product list before the demo

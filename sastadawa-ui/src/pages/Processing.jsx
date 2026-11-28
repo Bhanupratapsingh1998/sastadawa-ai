@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import { FiAlertCircle, FiRefreshCw } from 'react-icons/fi'
 import { StepsPanel } from '../components/StepCard.jsx'
 import PrescriptionCard from '../components/PrescriptionCard.jsx'
-import { api, scanPhotos } from '../api.js'
+import { api } from '../api.js'
 
 /** Live view of the agent's 4 steps, streamed from the server (SSE). Moves to the result when done. */
 export default function Processing() {
@@ -74,7 +74,7 @@ export default function Processing() {
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
       <div className="flex flex-col gap-5">
-        <PrescriptionCard scanId={id} photo={scanPhotos.get(id)} reading={!error} />
+        <PrescriptionCard scanId={id} reading={!error} />
         <StepsPanel steps={steps} elapsedMs={elapsed} failed={!!error} extractedJson={steps[1]?.data} />
       </div>
 

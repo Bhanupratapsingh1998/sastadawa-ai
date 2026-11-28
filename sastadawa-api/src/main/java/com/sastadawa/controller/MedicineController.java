@@ -33,7 +33,13 @@ public class MedicineController {
     @GetMapping
     public List<Medicine> list(@RequestParam(required = false) String q,
                                @RequestParam(required = false) String category) {
-        return catalog.search(q, category);
+        return catalog.search(q, category);   // brand side only; generics live in the official list
+    }
+
+    /** Which official Jan Aushadhi generic this brand would use (shown live in the add / edit form). */
+    @PostMapping("/match-preview")
+    public CatalogService.MatchPreview matchPreview(@RequestBody Medicine m) {
+        return catalog.preview(m);
     }
 
     @PostMapping

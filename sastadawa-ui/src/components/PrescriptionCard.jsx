@@ -1,5 +1,7 @@
-/** Left "Prescription" card: the photo when we have it, plus the lines the AI read (highlighted like the design). */
-export default function PrescriptionCard({ scanId, photo, doctor, date, items, reading }) {
+import FilePreview from './FilePreview.jsx'
+
+/** Left "Prescription" card: the uploaded photo / PDF, plus the lines the AI read (highlighted like the design). */
+export default function PrescriptionCard({ scanId, doctor, date, items, reading }) {
   return (
     <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-baseline justify-between gap-2">
@@ -7,13 +9,9 @@ export default function PrescriptionCard({ scanId, photo, doctor, date, items, r
         <span className="text-xs text-slate-500">Scan #{scanId}</span>
       </div>
 
-      {photo && (
-        <img
-          src={photo}
-          alt="Uploaded prescription"
-          className="mt-3 max-h-56 w-full rounded-xl border border-slate-200 bg-slate-50 object-contain"
-        />
-      )}
+      <div className="mt-3">
+        <FilePreview scanId={scanId} />
+      </div>
 
       {items?.length ? (
         <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
@@ -33,16 +31,16 @@ export default function PrescriptionCard({ scanId, photo, doctor, date, items, r
           </ul>
         </div>
       ) : (
-        !photo && (
-          <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
-            {reading ? 'The AI agent is reading the photo…' : 'No medicines read'}
+        reading && (
+          <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center text-sm text-slate-500">
+            The AI agent is reading the prescription…
           </div>
         )
       )}
 
       <p className="mt-3 text-xs text-slate-500">
         {items?.length
-          ? `AI agent read ${items.length} medicine${items.length === 1 ? '' : 's'} from the photo`
+          ? `AI agent read ${items.length} medicine${items.length === 1 ? '' : 's'} from the prescription`
           : reading
             ? 'Reading medicines, dosage and duration…'
             : ''}

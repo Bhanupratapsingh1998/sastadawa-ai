@@ -30,6 +30,41 @@ public class MatchService {
     /** The catalog row, and whether the prescription stated the form (Tab./Cap./Syp.) so it could be cross-checked. */
     public record Match(Medicine medicine, boolean formWritten) { }
 
+    /** What a medicine is, normalised: used to find its generic in the official Jan Aushadhi list. */
+    public record Identity(String salt, String strength, String form, String release) { }
+
+    public Identity identity(PrescribedMedicine p) {
+        String salt = normSalt(p.salt());
+        return new Identity(salt, normStrength(p.strength()),
+                normForm(p.form().isBlank() ? formFromName(p.name()) : p.form()),
+                effectiveRelease(salt, normRelease(p.release().isBlank() ? releaseFromName(p.name()) : p.release())));
+    }
+
+    public Identity identity(Medicine m) {
+        String salt = normSalt(m.getSalt());
+        return new Identity(salt, normStrength(m.getStrength()), normForm(m.getForm()),
+                effectiveRelease(salt, normRelease(m.getRelease())));
+    }
+
+    /**
+     * Proton-pump inhibitors (pantoprazole, rabeprazole, omeprazole ...) are always gastro-resistant tablets / capsules,
+     * whether or not the name says so ("Pan 40" vs "Pantoprazole Gastro Resistant Tablets"), so DR counts as normal there.
+     */
+    static String effectiveRelease(String saltKey, String release) {
+        return "DR".equals(release) && saltKey != null && saltKey.contains("prazole") && !saltKey.contains("+") ? "IR" : release;
+    }
+
+    /** Equal strengths, or the prescription names only the main part of a combination (Calcium 500mg vs 500mg + 250IU D3). */
+    static boolean strengthMatches(String ai, String product) {
+        if (sameStrength(ai, product)) return true;
+        if (ai.contains("+") || !product.contains("+")) return false;
+        String aiUnit = ai.replaceAll("^[\\d.]+", "");
+        for (String part : product.split("\\+")) {
+            if (part.replaceAll("^[\\d.]+", "").equals(aiUnit) && sameStrength(ai, part)) return true;
+        }
+        return false;
+    }
+
     private static final Map<String, String> FORMS = Map.ofEntries(
             Map.entry("tab", "tablet"), Map.entry("tabs", "tablet"), Map.entry("tablet", "tablet"), Map.entry("tablets", "tablet"),
             Map.entry("cap", "capsule"), Map.entry("caps", "capsule"), Map.entry("capsule", "capsule"), Map.entry("capsules", "capsule"),
@@ -61,7 +96,10 @@ public class MatchService {
             "cholecalciferol", "vitamind3",
             "vitd3", "vitamind3",
             "amoxycillin", "amoxicillin",
-            "clavulanate", "clavulanic");
+            "clavulanate", "clavulanic",
+            "thyroxine", "levothyroxine",          // the official list says "Thyroxine Sodium"
+            "lthyroxine", "levothyroxine",
+            "calciumcarbonate", "calcium");
 
     private static final Pattern DOSE = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(mcg|µg|ug|mg|g|ml|iu|%)");
     private static final Pattern FORM_PREFIX = Pattern.compile(
@@ -71,12 +109,13 @@ public class MatchService {
         String salt = normSalt(p.salt());
         String strength = normStrength(p.strength());
         String form = normForm(p.form().isBlank() ? formFromName(p.name()) : p.form());
-        String release = normRelease(p.release().isBlank() ? releaseFromName(p.name()) : p.release());
+        String release = effectiveRelease(salt, normRelease(p.release().isBlank() ? releaseFromName(p.name()) : p.release()));
 
         // Same dosage form (when the prescription says it) and always the same release type.
         // A plain "Glycomet 500" never becomes an SR generic, and "Glycomet SR 500" never becomes a plain one.
         java.util.function.Predicate<Medicine> sameFormulation = c ->
-                (form.isEmpty() || form.equals(normForm(c.getForm()))) && release.equals(normRelease(c.getRelease()));
+                (form.isEmpty() || form.equals(normForm(c.getForm())))
+                        && release.equals(effectiveRelease(normSalt(c.getSalt()), normRelease(c.getRelease())));
 
         // 1. Salt + strength + formulation (the rule shown on every screen)
         if (!salt.isEmpty() && !strength.isEmpty()) {

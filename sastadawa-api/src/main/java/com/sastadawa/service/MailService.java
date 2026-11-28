@@ -70,9 +70,9 @@ public class MailService {
                     .append(esc(i.prescribed())).append("</b></td><td style='padding:6px 8px;border-bottom:1px solid #e2e8f0'>")
                     .append(i.matched() ? esc(i.generic()) : "<i>No generic found</i>")
                     .append("</td><td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;color:#b91c1c'>")
-                    .append(i.matched() ? "₹" + ScanService.money(i.brandMrp()) : "–")
+                    .append(i.isCompared() ? "₹" + ScanService.money(i.brandCost()) : "–")
                     .append("</td><td style='padding:6px 8px;border-bottom:1px solid #e2e8f0;text-align:right;color:#047857'>")
-                    .append(i.matched() ? "₹" + ScanService.money(i.genericMrp()) : "–")
+                    .append(i.matched() ? "₹" + ScanService.money(i.genericCost()) : "–")
                     .append("</td></tr>");
         }
         return """

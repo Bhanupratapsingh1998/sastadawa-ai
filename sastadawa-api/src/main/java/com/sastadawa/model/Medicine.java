@@ -4,11 +4,17 @@ import com.opencsv.bean.CsvBindByName;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.Id;
+import jakarta.persistence.Transient;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
-/** One catalog row: a branded medicine and its Jan Aushadhi generic. Prices come only from here, never from the AI. */
+/**
+ * One brand in our catalog: what it is (salt, strength, form, release type) and what it costs (brand MRP, pack).
+ * Its generic is NOT stored here: it is looked up live in the official Jan Aushadhi list (by drugCode if set,
+ * otherwise by salt + strength + form + release type) and attached as {@link #getJanAushadhi()}.
+ * genericName / genericMrp / genericPackSize are only read from older CSVs as a fallback.
+ */
 @Entity
 public class Medicine {
     @Id @GeneratedValue private Long id;
@@ -25,15 +31,51 @@ public class Medicine {
     @CsvBindByName private BigDecimal brandMrp;
     @CsvBindByName private String genericName;
     @CsvBindByName private BigDecimal genericMrp;
-    /** Official Jan Aushadhi product code (optional until filled in from the official list). */
+    /** Tablets / capsules (or ml) in one brand pack, e.g. 15 for "Strip of 15". */
+    @CsvBindByName private Integer brandPackSize;
+    /** Units in one Jan Aushadhi pack ("Unit Size" on the official list, e.g. 10 for "10's"). */
+    @CsvBindByName private Integer genericPackSize;
+    /** Optional: pins the exact official Jan Aushadhi product. Empty = matched automatically. */
     @CsvBindByName private String drugCode;
+
+    /** The official Jan Aushadhi product for this brand, looked up live (not stored). */
+    @Transient private JanAushadhiProduct janAushadhi;
 
     public Medicine() { }
 
+    public JanAushadhiProduct getJanAushadhi() { return janAushadhi; }
+    public void setJanAushadhi(JanAushadhiProduct janAushadhi) { this.janAushadhi = janAushadhi; }
+
+    /** Saving per tablet (so packs of different sizes compare fairly). */
     public int getSavingPercent() {
-        if (brandMrp == null || genericMrp == null || brandMrp.signum() == 0) return 0;
-        return brandMrp.subtract(genericMrp).multiply(BigDecimal.valueOf(100))
-                .divide(brandMrp, 0, RoundingMode.HALF_UP).intValue();
+        BigDecimal b = getBrandUnitPrice(), g = getGenericUnitPrice();
+        if (b == null || g == null || b.signum() == 0) return 0;
+        return b.subtract(g).multiply(BigDecimal.valueOf(100)).divide(b, 0, RoundingMode.HALF_UP).intValue();
+    }
+
+    public BigDecimal getBrandUnitPrice() {
+        return brandMrp == null ? null : brandMrp.divide(BigDecimal.valueOf(effectiveBrandPack()), 4, RoundingMode.HALF_UP);
+    }
+
+    /** Generic price per unit: from the official list when matched, else the old CSV columns (if any). */
+    public BigDecimal getGenericUnitPrice() {
+        if (janAushadhi != null) return janAushadhi.getUnitPrice();
+        return genericMrp == null ? null : genericMrp.divide(BigDecimal.valueOf(effectiveGenericPack()), 4, RoundingMode.HALF_UP);
+    }
+
+    /** Brand pack size, or the number in "Strip of 15" / "Bottle of 100", or 1 if unknown. */
+    public int effectiveBrandPack() {
+        if (brandPackSize != null && brandPackSize > 0) return brandPackSize;
+        if (pack != null) {
+            var m = java.util.regex.Pattern.compile("(\\d+)").matcher(pack);
+            if (m.find()) return Integer.parseInt(m.group(1));
+        }
+        return 1;
+    }
+
+    /** Jan Aushadhi pack size, or the brand's when not filled in (then prices compare pack for pack). */
+    public int effectiveGenericPack() {
+        return genericPackSize != null && genericPackSize > 0 ? genericPackSize : effectiveBrandPack();
     }
 
     public Long getId() { return id; }
@@ -60,6 +102,10 @@ public class Medicine {
     public void setGenericName(String genericName) { this.genericName = genericName; }
     public BigDecimal getGenericMrp() { return genericMrp; }
     public void setGenericMrp(BigDecimal genericMrp) { this.genericMrp = genericMrp; }
+    public Integer getBrandPackSize() { return brandPackSize; }
+    public void setBrandPackSize(Integer brandPackSize) { this.brandPackSize = brandPackSize; }
+    public Integer getGenericPackSize() { return genericPackSize; }
+    public void setGenericPackSize(Integer genericPackSize) { this.genericPackSize = genericPackSize; }
     public String getDrugCode() { return drugCode; }
     public void setDrugCode(String drugCode) { this.drugCode = drugCode; }
 }
