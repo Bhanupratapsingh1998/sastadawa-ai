@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { FiChevronLeft, FiChevronRight, FiExternalLink, FiSearch, FiUpload } from 'react-icons/fi'
+import { FiExternalLink, FiSearch, FiUpload } from 'react-icons/fi'
+import Pager from './Pager.jsx'
 import { api, errorMessage } from '../api.js'
 import { rupees, shortDate, shortTime } from '../format.js'
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 10
 const OFFICIAL_PAGE = 'https://janaushadhi.gov.in/product-portfolio/product-mrp-list'
 
 /** The official Jan Aushadhi Product & MRP List: where every generic name, price and drug code comes from. */
@@ -147,7 +148,7 @@ export default function JanAushadhiList() {
             </tbody>
           </table>
         </div>
-        {data && data.matched > 0 && <Pager data={data} onPage={goTo} />}
+        {data && data.matched > 0 && <Pager page={data.page} pageSize={data.pageSize} total={data.matched} onPage={goTo} noun="product" />}
       </section>
     </div>
   )
@@ -163,43 +164,3 @@ function Stat({ label, value, sub }) {
   )
 }
 
-/** "Showing 51–100 of 2,453" with Prev / page numbers / Next. */
-function Pager({ data, onPage }) {
-  const { page, pages, pageSize, matched } = data
-  const from = (page - 1) * pageSize + 1
-  const to = Math.min(page * pageSize, matched)
-  const n = (v) => Number(v).toLocaleString('en-IN')
-  // First, last, and the pages around the current one; gaps become "…"
-  const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((p) => p >= 1 && p <= pages).sort((x, y) => x - y)
-  const btn = 'flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm font-semibold'
-  return (
-    <nav aria-label="Pages" className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 px-5 py-3 sm:flex-row">
-      <p className="text-sm text-slate-600">
-        Showing <b>{n(from)}–{n(to)}</b> of <b>{n(matched)}</b> {matched === 1 ? 'product' : 'products'}
-      </p>
-      {pages > 1 && (
-        <div className="flex items-center gap-1">
-          <button type="button" disabled={page === 1} onClick={() => onPage(page - 1)} className={`${btn} gap-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40`}>
-            <FiChevronLeft aria-hidden /> Prev
-          </button>
-          {shown.map((p, k) => (
-            <span key={p} className="flex items-center gap-1">
-              {k > 0 && p - shown[k - 1] > 1 && <span className="px-1 text-slate-400">…</span>}
-              <button
-                type="button"
-                onClick={() => onPage(p)}
-                aria-current={p === page ? 'page' : undefined}
-                className={`${btn} ${p === page ? 'bg-brand text-white' : 'text-slate-700 hover:bg-slate-100'}`}
-              >
-                {p}
-              </button>
-            </span>
-          ))}
-          <button type="button" disabled={page === pages} onClick={() => onPage(page + 1)} className={`${btn} gap-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40`}>
-            Next <FiChevronRight aria-hidden />
-          </button>
-        </div>
-      )}
-    </nav>
-  )
-}

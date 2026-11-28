@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FiEdit2, FiPlus, FiSearch, FiTrash2, FiUpload, FiX } from 'react-icons/fi'
 import { api, errorMessage } from '../api.js'
 import JanAushadhiList from '../components/JanAushadhiList.jsx'
+import Pager from '../components/Pager.jsx'
 import { rupees } from '../format.js'
 
 const BASE_CATEGORIES = ['Antibiotic', 'Gastro', 'Pain & fever', 'Diabetes', 'Heart & BP', 'Thyroid', 'Vitamins']
@@ -14,11 +15,15 @@ const RELEASES = [
   ['MR', 'Modified (MR)'],
 ]
 
+const PAGE_SIZE = 10
+
 export default function Catalog() {
   const [all, setAll] = useState([]) // whole catalog, for the stats and chips
   const [rows, setRows] = useState([])
   const [q, setQ] = useState('')
   const [category, setCategory] = useState('All')
+  const [page, setPage] = useState(1)
+  const tableTop = useRef(null)
   const [editing, setEditing] = useState(null)
   const [csvOpen, setCsvOpen] = useState(false)
   const [error, setError] = useState('')
@@ -50,6 +55,9 @@ export default function Catalog() {
     return ['All', ...BASE_CATEGORIES, ...extra]
   }, [all])
 
+  // 10 per page; stays in range when rows shrink (search, delete)
+  const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / PAGE_SIZE)))
+  const pageRows = rows.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE)
   const manufacturers = new Set(all.map((m) => m.manufacturer).filter(Boolean)).size
   const usedCategories = [...new Set(all.map((m) => m.category).filter(Boolean))]
 
@@ -103,7 +111,7 @@ export default function Catalog() {
       ) : (
       <>
       <div className="mt-5 grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat label="Medicines in catalog" value={all.length} sub="source: medicines.csv" />
+        <Stat label="Medicines in catalog" value={all.length} sub="branded medicines" />
         <Stat label="Categories" value={usedCategories.length} sub={usedCategories.slice(0, 3).join(', ').toLowerCase() + (usedCategories.length > 3 ? '…' : '')} />
         <div className="rounded-2xl bg-brand p-4 text-white shadow-sm">
           <div className="text-sm font-medium text-teal-100">Manufacturers</div>
@@ -113,7 +121,7 @@ export default function Catalog() {
         <Stat label="Match rule" value={<span className="text-lg">Salt + strength + form</span>} sub="and release type · never brand name alone" />
       </div>
 
-      <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section ref={tableTop} className="mt-5 scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 xl:flex-row xl:items-center">
           <div className="relative xl:w-[420px]">
             <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
@@ -124,7 +132,10 @@ export default function Catalog() {
               id="catalog-search"
               type="search"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setPage(1)
+              }}
               placeholder="Search brand or salt, e.g. Pantoprazole"
               className="h-11 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
             />
@@ -133,7 +144,10 @@ export default function Catalog() {
             {categories.map((c) => (
               <button
                 key={c}
-                onClick={() => setCategory(c)}
+                onClick={() => {
+                  setCategory(c)
+                  setPage(1)
+                }}
                 aria-pressed={category === c}
                 className={`whitespace-nowrap rounded-full border px-3.5 py-1.5 text-sm font-medium transition-colors ${
                   category === c ? 'border-brand bg-brand text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
@@ -161,7 +175,7 @@ export default function Catalog() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {rows.map((m) => (
+              {pageRows.map((m) => (
                 <tr key={m.id} className="hover:bg-slate-50/60">
                   <td className="px-5 py-3">
                     <div className="font-semibold">{m.brandName}</div>
@@ -208,12 +222,18 @@ export default function Catalog() {
             </tbody>
           </table>
         </div>
-        <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
-          <span>
-            Showing {rows.length} of {all.length} medicines
-          </span>
-          <span>Sample prices for demo · replace with the Jan Aushadhi product list</span>
-        </div>
+        {rows.length > 0 && (
+          <Pager
+            page={currentPage}
+            pageSize={PAGE_SIZE}
+            total={rows.length}
+            noun="medicine"
+            onPage={(p) => {
+              setPage(p)
+              tableTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }}
+          />
+        )}
       </section>
 
       </>
