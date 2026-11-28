@@ -141,7 +141,7 @@ class MatchAndReportTest {
 
     @Test
     void geminiParsesObjectAndArrayShapes() {
-        var g = new GeminiService("", "m", 30000, 2, "");
+        var g = new GeminiService("", "", "m", 30000, 2, "");
         var p = g.parse("{\"doctor\":\"Dr X\",\"medicines\":[{\"name\":\"Glycomet 500 SR\",\"salt\":\"Metformin\",\"strength\":\"500mg\",\"form\":\"Tablet\",\"release\":\"SR\"}]}");
         assertThat(p.medicines()).hasSize(1);
         assertThat(p.medicines().get(0).release()).isEqualTo("SR");

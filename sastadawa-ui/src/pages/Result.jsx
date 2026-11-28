@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { FiAlertCircle, FiBarChart2, FiCheck, FiCheckCircle, FiDownload, FiInfo, FiMapPin, FiShield, FiX } from 'react-icons/fi'
-import { FaWhatsapp } from 'react-icons/fa'
+import { FiAlertCircle, FiBarChart2, FiCheck, FiInfo, FiMapPin, FiShield } from 'react-icons/fi'
+import { EmailButton, EmailForm, EmailStatus, PdfButton, WhatsAppButton, whatsAppText } from '../components/ShareButtons.jsx'
 import { StepsPanel } from '../components/StepCard.jsx'
 import PrescriptionCard from '../components/PrescriptionCard.jsx'
-import SavingsTable, { quantityText } from '../components/SavingsTable.jsx'
+import SavingsTable from '../components/SavingsTable.jsx'
 import NearbyKendras from '../components/NearbyKendras.jsx'
 import { api, currentScan, errorMessage } from '../api.js'
 import { DISCLAIMER, rupees } from '../format.js'
@@ -99,34 +99,9 @@ export default function Result() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <a
-              href={api.pdfUrl(id)}
-              download={`sastadawa-report-${id}.pdf`}
-              className="flex items-center gap-2 h-11 rounded-xl bg-brand px-4 text-sm font-bold text-white hover:bg-brand-dark"
-            >
-              <FiDownload aria-hidden className="text-base" /> Download PDF
-            </a>
-            <button
-              type="button"
-              onClick={() => setEmailOpen((o) => !o)}
-              aria-expanded={emailOpen}
-              className="flex h-11 items-center gap-2.5 rounded-xl border border-slate-300 bg-white pl-3 pr-4 text-sm font-bold text-slate-800 shadow-sm hover:bg-slate-50"
-            >
-              <GmailLogo />
-              Email
-            </button>
-            <a
-              href={`https://wa.me/?text=${encodeURIComponent(shareText)}`}
-              onClick={shareOnWhatsApp}
-              target="_blank"
-              rel="noreferrer"
-              className="flex items-center gap-2 h-11 rounded-xl bg-[#128C7E] pl-2 pr-4 text-sm font-bold text-white hover:bg-[#0e7266]"
-            >
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-[#25D366]" aria-hidden>
-                <FaWhatsapp className="text-[17px]" />
-              </span>
-              WhatsApp
-            </a>
+            <PdfButton id={id} label="Download PDF" />
+            <EmailButton open={emailOpen} onClick={() => setEmailOpen((o) => !o)} />
+            <WhatsAppButton result={r} onClick={shareOnWhatsApp} />
             {r.matchedCount > 0 && (
               <a
                 href="#buy-nearby"
@@ -274,48 +249,6 @@ function WhySafe({ r }) {
   )
 }
 
-/** WhatsApp message with *bold* formatting: total saving, each medicine, and the safety note. */
-function whatsAppText(r) {
-  const n = (v) => '₹' + Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })
-  const lines = r.items.map((i) =>
-    i.matched && !i.compared
-      ? `• ${i.prescribed} → ${i.generic}: *${n(i.genericCost)}*${quantityText(i) ? ` (${quantityText(i)})` : ''}`
-      : i.matched
-      ? `• ${i.prescribed} → ${i.generic}: ~${n(i.brandCost)}~ *${n(i.genericCost)}* (save ${i.savingPercent}%${quantityText(i) ? `, ${quantityText(i)}` : ''})`
-      : `• ${i.prescribed}: no generic found, keep as prescribed`,
-  )
-  const head =
-    r.matchedCount > 0
-      ? `I can save *${n(r.totalSaving)} (${r.savingPercent}%)* on my prescription with Jan Aushadhi generics with the same salt, strength and form:`
-      : 'None of my medicines has a Jan Aushadhi generic with the same salt, strength and form in the catalog:'
-  return [
-    `*SastaDawa AI · Medicine savings report*`,
-    `Report ${r.scanId}${r.doctor ? ` · ${r.doctor}` : ''}`,
-    '',
-    head,
-    '',
-    ...lines,
-    '',
-    r.matchedCount > 0 ? `*Total:* ${n(r.brandTotal)} → *${n(r.genericTotal)}*` : null,
-    '⚠️ Confirm with your doctor or pharmacist before switching.',
-  ]
-    .filter((l) => l !== null)
-    .join('\n')
-}
-
-/** The four-colour Gmail "M" (the report is sent through Gmail). */
-function GmailLogo() {
-  return (
-    <svg width="22" height="17" viewBox="52 42 88 66" aria-hidden>
-      <path fill="#4285f4" d="M58 108h14V74L52 59v43c0 3.32 2.69 6 6 6" />
-      <path fill="#34a853" d="M120 108h14c3.32 0 6-2.69 6-6V59l-20 15" />
-      <path fill="#fbbc04" d="M120 48v26l20-15v-8c0-7.42-8.47-11.65-14.4-7.2" />
-      <path fill="#ea4335" d="M72 74V48l24 18 24-18v26L96 92" />
-      <path fill="#c5221f" d="M52 51v8l20 15V48l-5.6-4.2c-5.94-4.45-14.4-.22-14.4 7.2" />
-    </svg>
-  )
-}
-
 function Stat({ label, value, sub, valueClass }) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -326,64 +259,3 @@ function Stat({ label, value, sub, valueClass }) {
   )
 }
 
-function EmailStatus({ r }) {
-  if (!r.email || r.emailStatus === 'skipped') return null
-  const map = {
-    sent: ['border-violet-200 bg-violet-50 text-violet-800', <FiCheckCircle key="i" />, `Report emailed to ${r.email}`],
-    failed: ['border-red-200 bg-red-50 text-red-700', <FiAlertCircle key="i" />, `The email to ${r.email} could not be sent. Download the PDF instead.`],
-    not_configured: ['border-slate-200 bg-white text-slate-600', <FiAlertCircle key="i" />, 'Email is not set up on the server (GMAIL_USER / GMAIL_APP_PASSWORD). Download the PDF instead.'],
-  }
-  const [cls, icon, text] = map[r.emailStatus] ?? map.failed
-  return (
-    <p className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm ${cls}`}>
-      {icon} {text}
-    </p>
-  )
-}
-
-function EmailForm({ id, initial, onSent, onClose }) {
-  const [email, setEmail] = useState(initial || localStorage.getItem('sastadawa.email') || '')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const submit = async (e) => {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      const updated = await api.emailReport(id, email.trim())
-      localStorage.setItem('sastadawa.email', email.trim())
-      onSent(updated)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return (
-    <form onSubmit={submit} className="animate-fade-up rounded-2xl border border-blue-200 bg-blue-50 p-4">
-      <div className="flex items-center justify-between">
-        <label htmlFor="send-email" className="text-sm font-semibold text-blue-900">
-          Send the PDF report to
-        </label>
-        <button type="button" onClick={onClose} aria-label="Close" className="rounded p-1 text-blue-900 hover:bg-blue-100">
-          <FiX />
-        </button>
-      </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <input
-          id="send-email"
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="you@example.com"
-          className="h-11 min-w-0 flex-1 rounded-xl border border-blue-200 bg-white px-3 outline-none focus:ring-2 focus:ring-blue-200"
-        />
-        <button disabled={busy} className="h-11 rounded-xl bg-blue-700 px-4 text-sm font-bold text-white hover:bg-blue-800 disabled:opacity-60">
-          {busy ? 'Sending…' : 'Send'}
-        </button>
-      </div>
-      {error && <p className="mt-2 text-sm text-red-700">{error}</p>}
-    </form>
-  )
-}

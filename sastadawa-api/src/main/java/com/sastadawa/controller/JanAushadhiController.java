@@ -23,11 +23,19 @@ public class JanAushadhiController {
         this.service = service;
     }
 
+    /** One page of the list (page starts at 1), plus how many products match the search in all. */
     @GetMapping
     public Map<String, Object> search(@RequestParam(required = false) String q,
-                                      @RequestParam(defaultValue = "50") int limit) {
-        List<JanAushadhiProduct> items = service.search(q, Math.min(Math.max(limit, 1), 200));
-        return Map.of("info", service.info(), "items", items);
+                                      @RequestParam(defaultValue = "50") int limit,
+                                      @RequestParam(defaultValue = "1") int page) {
+        int size = Math.min(Math.max(limit, 1), 200);
+        List<JanAushadhiProduct> matches = service.search(q, Integer.MAX_VALUE);
+        int pages = Math.max(1, (matches.size() + size - 1) / size);
+        int current = Math.min(Math.max(page, 1), pages);
+        int from = (current - 1) * size;
+        List<JanAushadhiProduct> items = matches.subList(from, Math.min(from + size, matches.size()));
+        return Map.of("info", service.info(), "items", items, "matched", matches.size(),
+                "page", current, "pages", pages, "pageSize", size);
     }
 
     /** CSV from janaushadhi.gov.in → Product Portfolio → Product &amp; MRP List → Download Files. */

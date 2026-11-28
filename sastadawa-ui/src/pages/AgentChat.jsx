@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { FiArrowRight, FiCamera, FiCheck, FiDownload, FiExternalLink, FiMapPin, FiPaperclip, FiX } from 'react-icons/fi'
-import { FaWhatsapp } from 'react-icons/fa'
+import { FiArrowRight, FiCamera, FiCheck, FiExternalLink, FiMapPin, FiPaperclip, FiRotateCcw, FiX } from 'react-icons/fi'
+import { EmailButton, EmailForm, EmailStatus, PdfButton, WhatsAppButton } from '../components/ShareButtons.jsx'
 import { LogoTile } from '../components/AgentLogo.jsx'
 import { STEPS } from '../components/StepCard.jsx'
 import { quantityText } from '../components/SavingsTable.jsx'
@@ -137,6 +137,15 @@ export default function AgentChat() {
     }
   }
 
+  /** Clears the conversation and the workspace for the next prescription (finished scans stay in Reports). */
+  const startOver = () => {
+    if (busy) return
+    chatStore.clear()
+    currentScan.clear()
+    setText('')
+    setMessages([GREETING])
+  }
+
   const askHow = () => add({ id: newId(), role: 'user', kind: 'text', text: 'How do you match generics?' }, { id: newId(), role: 'agent', kind: 'text', text: HOW_IT_WORKS })
   const exampleText = () => {
     setText('Pan 40 1-0-0 for 15 days, Dolo 650 when fever')
@@ -157,6 +166,15 @@ export default function AgentChat() {
               <span className={`h-1.5 w-1.5 rounded-full ${agentStatus === 'working on your medicines' ? 'animate-pulse bg-amber-400' : 'bg-emerald-400'}`} /> {agentStatus}
             </div>
           </div>
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={startOver}
+              className="ml-auto flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 px-3 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+            >
+              <FiRotateCcw aria-hidden /> New chat
+            </button>
+          )}
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
@@ -177,7 +195,7 @@ export default function AgentChat() {
         </div>
 
         <div className="flex flex-col gap-2 border-t border-slate-800 p-3">
-          <div className="flex gap-2 overflow-x-auto">
+          <div className="flex flex-wrap gap-2">
             <Chip onClick={() => fileInput.current?.click()}>Upload a prescription</Chip>
             <Chip onClick={exampleText}>Type medicine names</Chip>
             <Chip onClick={askHow}>How do you match?</Chip>
@@ -212,7 +230,7 @@ export default function AgentChat() {
       </section>
 
       {/* ---------- Live workspace (right) ---------- */}
-      <Workspace active={active} live={live} pending={pending} />
+      <Workspace active={active} live={live} pending={pending} onStartOver={startOver} />
     </div>
   )
 }
@@ -245,7 +263,7 @@ function useScanLive(m, onChange) {
               const res = r.result
               const msg =
                 res.totalSaving > 0
-                  ? `Done! You save **${rupees(res.totalSaving)} (${res.savingPercent}%)** on the full course. The details are on the right.`
+                  ? `Done! You save **${rupees(res.totalSaving)} (${res.savingPercent}%)** on the full course. The details are on the right — tap **Check another prescription** when you’re ready for the next one.`
                   : res.matchedCount > 0
                     ? 'Done. I found the Jan Aushadhi generics — see the right. Their brand prices aren’t in our catalog yet, so there’s no saving to show.'
                     : 'Done. None of these medicines is on the Jan Aushadhi list with the same salt, strength and form, so keep them as prescribed.'
@@ -445,7 +463,7 @@ function Chip({ onClick, children }) {
 
 // ---------------- live workspace ----------------
 
-function Workspace({ active, live, pending }) {
+function Workspace({ active, live, pending, onStartOver }) {
   const result = live.result
   // Medicines known before the result: the confirmed list (typed) or what the AI read (photo, step 1's data)
   let known = active?.medicines ?? null
@@ -459,6 +477,8 @@ function Workspace({ active, live, pending }) {
 
   // Reveal rows one by one when the result arrives, so the workspace visibly fills in
   const [reveal, setReveal] = useState({ id: null, shown: 0 })
+  const [emailOpen, setEmailOpen] = useState(false)
+  const [emailed, setEmailed] = useState(null)
   const resultId = result?.scanId
   const shown = reveal.id === resultId ? reveal.shown : 0
   useEffect(() => {
@@ -521,79 +541,122 @@ function Workspace({ active, live, pending }) {
             </div>
           </div>
 
-          <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <ul className="flex flex-col gap-3">
             {rows.length === 0 && (
-              <li className="flex items-center gap-3 px-4 py-4 text-sm text-slate-500">
+              <li className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-4 text-sm text-slate-500">
                 <span className="h-[18px] w-[18px] animate-spin-slow rounded-full border-[2.5px] border-teal-500 border-r-slate-200" /> Reading the medicines…
               </li>
             )}
-            {rows.map((i, k) => {
-              const ready = result && k < shown
-              return (
-                <li key={k} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3.5 ${ready ? 'animate-fade-up' : 'bg-slate-50/60'}`}>
-                  {ready ? (
-                    i.matched ? (
-                      <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white">
-                        <FiCheck className="text-[11px]" strokeWidth={4} aria-hidden />
-                      </span>
-                    ) : (
-                      <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full bg-slate-300 text-white">
-                        <FiX className="text-[11px]" strokeWidth={4} aria-hidden />
-                      </span>
-                    )
-                  ) : (
-                    <span className="h-[18px] w-[18px] shrink-0 animate-spin-slow rounded-full border-[2.5px] border-teal-500 border-r-slate-200" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="font-semibold">{i.prescribed}</div>
-                    <div className="text-xs text-slate-500">
-                      {!ready
-                        ? 'Finding the same-salt generic on the official list…'
-                        : i.matched
-                          ? `→ ${i.generic} · code ${i.drugCode}${quantityText(i) ? ` · ${quantityText(i)}` : ''}`
-                          : 'No Jan Aushadhi generic with the same salt, strength and form — keep as prescribed'}
-                    </div>
-                  </div>
-                  {ready && i.matched ? (
-                    i.compared ? (
-                      <span className="whitespace-nowrap text-sm">
-                        <span className="text-red-600">{rupees(i.brandCost)}</span> <span className="text-slate-400">→</span>{' '}
-                        <b className="text-emerald-700">{rupees(i.genericCost)}</b>
-                        <span className="ml-1.5 text-xs font-semibold text-emerald-700">{i.savingPercent}%</span>
-                      </span>
-                    ) : (
-                      <span className="text-right text-sm">
-                        <b className="text-emerald-700">{rupees(i.genericCost)}</b>
-                        <span className="block text-[11px] text-slate-400">brand price not in catalog</span>
-                      </span>
-                    )
-                  ) : !ready ? (
-                    <span className="h-2.5 w-28 rounded-full bg-slate-200" aria-hidden />
-                  ) : null}
-                </li>
-              )
-            })}
+            {rows.map((i, k) => (
+              <MedicineCard key={k} i={i} ready={result && k < shown} />
+            ))}
           </ul>
 
           <div className="flex flex-wrap items-center gap-2">
             <WorkspaceLink enabled={allShown} to={`/result/${active.scanId}`} primary>
               Open full report
             </WorkspaceLink>
-            <WorkspaceLink enabled={allShown} href={api.pdfUrl(active.scanId)}>
-              <FiDownload aria-hidden /> PDF
-            </WorkspaceLink>
-            <WorkspaceLink enabled={allShown} to={`/result/${active.scanId}`}>
-              <FaWhatsapp aria-hidden /> Share
-            </WorkspaceLink>
+            <PdfButton id={active.scanId} enabled={allShown} />
+            <EmailButton enabled={allShown} open={emailOpen} onClick={() => setEmailOpen((o) => !o)} />
+            <WhatsAppButton result={result} enabled={allShown} />
             <WorkspaceLink enabled={allShown && result.matchedCount > 0} to={`/result/${active.scanId}?tab=buy`}>
               <FiMapPin aria-hidden /> Find Kendra
             </WorkspaceLink>
             {!allShown && <span className="text-xs text-slate-500">available when the agent finishes</span>}
+            {allShown && (
+              <button
+                type="button"
+                onClick={onStartOver}
+                className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-xl bg-ink px-4 text-sm font-semibold text-white hover:bg-slate-800"
+              >
+                <FiRotateCcw aria-hidden /> Check another prescription
+              </button>
+            )}
           </div>
+          {allShown && emailOpen && (
+            <EmailForm
+              id={active.scanId}
+              initial={emailed?.email}
+              onSent={(r) => {
+                setEmailed(r)
+                setEmailOpen(false)
+              }}
+              onClose={() => setEmailOpen(false)}
+            />
+          )}
+          {allShown && emailed?.scanId === active.scanId && <EmailStatus r={emailed} />}
           <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">{DISCLAIMER}</p>
         </>
       )}
     </section>
+  )
+}
+
+/** One medicine: what the doctor wrote (branded) next to the Jan Aushadhi generic, with the saving under it. */
+function MedicineCard({ i, ready }) {
+  const per = (v) => (v != null && i.unitWord ? `${rupees(v)} / ${i.unitWord}` : '')
+  return (
+    <li className={`rounded-2xl border border-slate-200 bg-white p-3 shadow-sm ${ready ? 'animate-fade-up' : ''}`}>
+      <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+        {/* Branded */}
+        <div className="rounded-xl bg-red-50/70 p-3">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-red-700">Branded · prescribed</div>
+          <div className="mt-0.5 font-semibold text-slate-900">{i.prescribed}</div>
+          {i.salt && <div className="text-xs text-slate-500">{[i.salt, i.strength].filter(Boolean).join(' ')}</div>}
+          {ready && i.compared && (
+            <div className="mt-1.5">
+              <span className="text-lg font-extrabold text-red-600">{rupees(i.brandCost)}</span>
+              <span className="ml-1.5 text-xs text-slate-500">{per(i.brandUnitPrice)}</span>
+            </div>
+          )}
+          {ready && i.matched && !i.compared && <div className="mt-1.5 text-xs text-slate-500">Brand price not in catalog</div>}
+        </div>
+
+        <div className="flex items-center justify-center text-slate-400" aria-hidden>
+          {ready ? (
+            <FiArrowRight className="rotate-90 text-xl sm:rotate-0" />
+          ) : (
+            <span className="h-[18px] w-[18px] animate-spin-slow rounded-full border-[2.5px] border-teal-500 border-r-slate-200" />
+          )}
+        </div>
+
+        {/* Jan Aushadhi generic */}
+        {!ready ? (
+          <div className="flex flex-col justify-center gap-2 rounded-xl bg-slate-50 p-3">
+            <div className="text-xs text-slate-500">Finding the same-salt generic on the official list…</div>
+            <span className="h-2.5 w-28 rounded-full bg-slate-200" aria-hidden />
+          </div>
+        ) : i.matched ? (
+          <div className="rounded-xl bg-emerald-50 p-3">
+            <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-emerald-700">
+              <FiCheck strokeWidth={3} aria-hidden /> Jan Aushadhi generic
+            </div>
+            <div className="mt-0.5 font-semibold text-slate-900">{i.generic}</div>
+            <div className="text-xs text-slate-500">Code {i.drugCode} · same salt, strength &amp; form</div>
+            <div className="mt-1.5">
+              <span className="text-lg font-extrabold text-emerald-700">{rupees(i.genericCost)}</span>
+              <span className="ml-1.5 text-xs text-slate-500">{per(i.genericUnitPrice)}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col justify-center rounded-xl bg-slate-100 p-3">
+            <div className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+              <FiX strokeWidth={3} aria-hidden /> No generic found
+            </div>
+            <div className="mt-0.5 text-sm text-slate-600">No Jan Aushadhi medicine with the same salt, strength and form. Keep as prescribed.</div>
+          </div>
+        )}
+      </div>
+
+      {ready && i.compared && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-sm">
+          <span className="text-xs text-slate-500">{quantityText(i) || 'per pack'}</span>
+          <span className="rounded-full bg-emerald-600 px-3 py-0.5 font-bold text-white">
+            You save {rupees(i.saving)} ({i.savingPercent}%)
+          </span>
+        </div>
+      )}
+    </li>
   )
 }
 

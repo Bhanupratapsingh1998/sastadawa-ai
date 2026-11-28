@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
-import { FiExternalLink, FiSearch, FiUpload } from 'react-icons/fi'
+import { FiChevronLeft, FiChevronRight, FiExternalLink, FiSearch, FiUpload } from 'react-icons/fi'
 import { api, errorMessage } from '../api.js'
 import { rupees, shortDate, shortTime } from '../format.js'
 
+const PAGE_SIZE = 50
 const OFFICIAL_PAGE = 'https://janaushadhi.gov.in/product-portfolio/product-mrp-list'
 
 /** The official Jan Aushadhi Product & MRP List: where every generic name, price and drug code comes from. */
 export default function JanAushadhiList() {
   const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const tableTop = useRef(null)
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -17,7 +20,7 @@ export default function JanAushadhiList() {
   useEffect(() => {
     const t = setTimeout(() => {
       api
-        .janAushadhi(q || undefined, 100)
+        .janAushadhi(q || undefined, PAGE_SIZE, page)
         .then((d) => {
           setData(d)
           setError('')
@@ -25,7 +28,12 @@ export default function JanAushadhiList() {
         .catch((e) => setError(errorMessage(e)))
     }, 200)
     return () => clearTimeout(t)
-  }, [q, notice])
+  }, [q, page, notice])
+
+  const goTo = (n) => {
+    setPage(n)
+    tableTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const upload = async (file) => {
     if (!file) return
@@ -33,6 +41,7 @@ export default function JanAushadhiList() {
     setError('')
     try {
       const info = await api.uploadJanAushadhi(file)
+      setPage(1)
       setNotice(`Updated: ${info.total} products (${info.priced} with a published MRP).`)
     } catch (e) {
       setError(errorMessage(e))
@@ -60,7 +69,7 @@ export default function JanAushadhiList() {
         />
       </div>
 
-      <section className="mt-5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <section ref={tableTop} className="mt-5 scroll-mt-4 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
         <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center">
           <div className="relative lg:w-[460px]">
             <FiSearch className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden />
@@ -71,7 +80,10 @@ export default function JanAushadhiList() {
               id="ja-search"
               type="search"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setPage(1)
+              }}
               placeholder="Search generic name, drug code or group, e.g. Metformin"
               className="h-11 w-full rounded-xl border border-slate-300 pl-10 pr-3 text-sm outline-none focus:border-brand focus:ring-2 focus:ring-teal-100"
             />
@@ -135,10 +147,7 @@ export default function JanAushadhiList() {
             </tbody>
           </table>
         </div>
-        <div className="border-t border-slate-200 px-5 py-3 text-xs text-slate-500">
-          Showing {data?.items.length ?? 0} of {info?.total ?? 0} · To update: download the CSV from the official Product &amp; MRP List
-          (Download Files) and upload it here.
-        </div>
+        {data && data.matched > 0 && <Pager data={data} onPage={goTo} />}
       </section>
     </div>
   )
@@ -151,5 +160,46 @@ function Stat({ label, value, sub }) {
       <div className="mt-1 text-[28px] font-extrabold leading-tight">{value}</div>
       <div className="truncate text-xs text-slate-500">{sub}</div>
     </div>
+  )
+}
+
+/** "Showing 51–100 of 2,453" with Prev / page numbers / Next. */
+function Pager({ data, onPage }) {
+  const { page, pages, pageSize, matched } = data
+  const from = (page - 1) * pageSize + 1
+  const to = Math.min(page * pageSize, matched)
+  const n = (v) => Number(v).toLocaleString('en-IN')
+  // First, last, and the pages around the current one; gaps become "…"
+  const shown = [...new Set([1, page - 1, page, page + 1, pages])].filter((p) => p >= 1 && p <= pages).sort((x, y) => x - y)
+  const btn = 'flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm font-semibold'
+  return (
+    <nav aria-label="Pages" className="flex flex-col items-center justify-between gap-3 border-t border-slate-200 px-5 py-3 sm:flex-row">
+      <p className="text-sm text-slate-600">
+        Showing <b>{n(from)}–{n(to)}</b> of <b>{n(matched)}</b> {matched === 1 ? 'product' : 'products'}
+      </p>
+      {pages > 1 && (
+        <div className="flex items-center gap-1">
+          <button type="button" disabled={page === 1} onClick={() => onPage(page - 1)} className={`${btn} gap-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40`}>
+            <FiChevronLeft aria-hidden /> Prev
+          </button>
+          {shown.map((p, k) => (
+            <span key={p} className="flex items-center gap-1">
+              {k > 0 && p - shown[k - 1] > 1 && <span className="px-1 text-slate-400">…</span>}
+              <button
+                type="button"
+                onClick={() => onPage(p)}
+                aria-current={p === page ? 'page' : undefined}
+                className={`${btn} ${p === page ? 'bg-brand text-white' : 'text-slate-700 hover:bg-slate-100'}`}
+              >
+                {p}
+              </button>
+            </span>
+          ))}
+          <button type="button" disabled={page === pages} onClick={() => onPage(page + 1)} className={`${btn} gap-1 border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40`}>
+            Next <FiChevronRight aria-hidden />
+          </button>
+        </div>
+      )}
+    </nav>
   )
 }

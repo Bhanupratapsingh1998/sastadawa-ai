@@ -99,6 +99,8 @@ public class MatchService {
             "clavulanate", "clavulanic",
             "thyroxine", "levothyroxine",          // the official list says "Thyroxine Sodium"
             "lthyroxine", "levothyroxine",
+            "frusemide", "furosemide",             // the official list uses the British names
+            "torasemide", "torsemide",
             "calciumcarbonate", "calcium");
 
     private static final Pattern DOSE = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*(mcg|µg|ug|mg|g|ml|iu|%)");

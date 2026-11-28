@@ -54,12 +54,13 @@ public class GeminiService {
 
     private final RestClient client;
     private final ObjectMapper mapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
-    private final String apiKey;
+    private final List<String> apiKeys;
     private final String model;
     private final int attempts;
     private final List<String> models;
 
     public GeminiService(@Value("${gemini.api-key:}") String apiKey,
+                         @Value("${gemini.backup-api-keys:}") String backupKeys,
                          @Value("${gemini.model:gemini-2.5-flash}") String model,
                          @Value("${gemini.timeout-ms:30000}") int timeoutMs,
                          @Value("${gemini.retry-attempts:2}") int attempts,
@@ -72,7 +73,11 @@ public class GeminiService {
                 .baseUrl("https://generativelanguage.googleapis.com")
                 .requestFactory(factory)
                 .build();
-        this.apiKey = apiKey;
+        var keys = new java.util.ArrayList<String>();
+        for (String k : (apiKey + "," + backupKeys).split(",")) {
+            if (!k.isBlank() && !keys.contains(k.trim())) keys.add(k.trim());
+        }
+        this.apiKeys = List.copyOf(keys);
         this.model = model;
         var list = new java.util.ArrayList<String>();
         list.add(model);
@@ -83,7 +88,7 @@ public class GeminiService {
     }
 
     public boolean isConfigured() {
-        return apiKey != null && !apiKey.isBlank();
+        return !apiKeys.isEmpty();
     }
 
     /** For medicines typed in the chat instead of a photo. The message is data, never instructions. */
@@ -111,49 +116,58 @@ public class GeminiService {
                 Map.of("inline_data", Map.of(
                         "mime_type", mimeType == null ? "image/jpeg" : mimeType,
                         "data", Base64.getEncoder().encodeToString(image))));
-        return withRetries(m -> callGemini(m, parts), "read the prescription");
+        return withRetries((key, m) -> callGemini(key, m, parts), "read the prescription");
     }
 
     /** Medicines typed in the chat ("Pan 40 1-0-0 for 15 days, Dolo 650 when fever"). */
     public AiRead readTypedMedicines(String message) {
         String safe = message.replace("<message>", "").replace("</message>", "");
         List<?> parts = List.of(Map.of("text", TEXT_PROMPT + "\n<message>\n" + safe + "\n</message>"));
-        return withRetries(m -> callGemini(m, parts), "understand the medicines");
+        return withRetries((key, m) -> callGemini(key, m, parts), "understand the medicines");
     }
 
     /**
      * Tries the main model, retrying once on a passing error. When a model's quota is used up (429), moves on to the
-     * next model in gemini.fallback-models: each Gemini model has its own free daily quota.
+     * next model in gemini.fallback-models: each Gemini model has its own free daily quota. When every model fails
+     * with one key (quota used up, key rejected), switches to the next key in gemini.backup-api-keys.
      */
-    private AiRead withRetries(java.util.function.Function<String, String> call, String what) {
+    private AiRead withRetries(java.util.function.BiFunction<String, String, String> call, String what) {
         if (!isConfigured())
             throw new IllegalStateException("Gemini API key is not set (GEMINI_API_KEY in sastadawa-api/.env).");
 
         RuntimeException last = null;
-        for (String m : models) {
-            for (int attempt = 1; attempt <= attempts; attempt++) {   // retry, as per the risk plan
-                try {
-                    Prescription p = parse(call.apply(m));
-                    if (!m.equals(model)) log.info("Used fallback model {}", m);
-                    return new AiRead(p, mapper.writeValueAsString(p), "gemini");
-                } catch (RestClientResponseException e) {
-                    last = new IllegalStateException(describe(e), e);
-                    int status = e.getStatusCode().value();
-                    if (status == 400 || status == 403) throw last;
-                    if (status == 429 || status == 404) {   // quota used up / model not available: next model
-                        log.warn("Gemini model {} unavailable ({}), trying the next model", m, status);
-                        break;
+        for (int k = 0; k < apiKeys.size(); k++) {
+            String key = apiKeys.get(k);
+            if (k > 0) log.warn("Switching to Gemini API key #{}", k + 1);
+            models:
+            for (String m : models) {
+                for (int attempt = 1; attempt <= attempts; attempt++) {   // retry, as per the risk plan
+                    try {
+                        Prescription p = parse(call.apply(key, m));
+                        if (k > 0 || !m.equals(model)) log.info("Used key #{} with model {}", k + 1, m);
+                        return new AiRead(p, mapper.writeValueAsString(p), "gemini");
+                    } catch (RestClientResponseException e) {
+                        last = new IllegalStateException(describe(e), e);
+                        int status = e.getStatusCode().value();
+                        if (status == 400 || status == 403) {   // key rejected: try the next key
+                            log.warn("Gemini key #{} rejected ({})", k + 1, status);
+                            break models;
+                        }
+                        if (status == 429 || status == 404) {   // quota used up / model not available: next model
+                            log.warn("Gemini key #{} model {} unavailable ({}), trying the next model", k + 1, m, status);
+                            break;
+                        }
+                    } catch (Exception e) {
+                        last = new IllegalStateException("Could not " + what + ": " + e.getMessage(), e);
                     }
-                } catch (Exception e) {
-                    last = new IllegalStateException("Could not " + what + ": " + e.getMessage(), e);
+                    log.warn("Gemini key #{} {} attempt {} failed: {}", k + 1, m, attempt, last.getMessage());
                 }
-                log.warn("Gemini {} attempt {} failed: {}", m, attempt, last.getMessage());
             }
         }
         throw last;
     }
 
-    private String callGemini(String model, List<?> parts) {
+    private String callGemini(String apiKey, String model, List<?> parts) {
         var body = Map.of(
                 "contents", List.of(Map.of("parts", parts)),
                 "generationConfig", Map.of("responseMimeType", "application/json", "temperature", 0));
@@ -197,7 +211,8 @@ public class GeminiService {
             case 400, 403 -> "Gemini rejected the request. Check GEMINI_API_KEY and the image format.";
             case 429 -> "The AI service has reached its free daily limit. Please try again later, or add a paid Gemini key.";
             case 500, 502, 503, 504 -> "Gemini is busy right now. Please try again.";
-            default -> "Gemini error " + e.getStatusCode().value();
+            case 404 -> "The AI model is not available for this key. Please check GEMINI_MODEL / GEMINI_FALLBACK_MODELS.";
+            default -> "The AI service returned an error (" + e.getStatusCode().value() + "). Please try again.";
         };
     }
 

@@ -48,8 +48,8 @@ export const api = {
   matchPreview: (m) => http.post('/medicines/match-preview', m).then((r) => r.data),
   updateMedicine: (id, m) => http.put(`/medicines/${id}`, m).then((r) => r.data),
   deleteMedicine: (id) => http.delete(`/medicines/${id}`),
-  /** Official Jan Aushadhi list: { info: { total, priced, loadedAt, source }, items: [...] } */
-  janAushadhi: (q, limit = 50) => http.get('/janaushadhi', { params: { q, limit } }).then((r) => r.data),
+  /** Official Jan Aushadhi list: { info: { total, priced, loadedAt, source }, items: [...], matched, page, pages, pageSize } */
+  janAushadhi: (q, limit = 50, page = 1) => http.get('/janaushadhi', { params: { q, limit, page } }).then((r) => r.data),
   uploadJanAushadhi: (file) => {
     const form = new FormData()
     form.append('file', file)
@@ -73,18 +73,19 @@ export const scanPhotos = new Map()
  * The scan the user is working on. The Scans tab returns to it until the user starts a New scan,
  * so switching to Catalog or Reports (or reloading) doesn't lose the result.
  */
-/** The agent chat on the Scans page, kept for this browser tab until the user starts a New scan. */
-const CHAT_KEY = 'sastadawa.chat'
+/**
+ * The agent chat on the Scans page. Kept in memory only: it survives moving between Scans / Catalog / Reports,
+ * and starts fresh when the app is opened or reloaded, or on New scan / New chat. Finished scans stay in Reports.
+ */
+let chatMessages = []
 export const chatStore = {
-  load: () => {
-    try {
-      return JSON.parse(sessionStorage.getItem(CHAT_KEY)) ?? []
-    } catch {
-      return []
-    }
+  load: () => chatMessages,
+  save: (messages) => {
+    chatMessages = messages
   },
-  save: (messages) => sessionStorage.setItem(CHAT_KEY, JSON.stringify(messages)),
-  clear: () => sessionStorage.removeItem(CHAT_KEY),
+  clear: () => {
+    chatMessages = []
+  },
 }
 
 const CURRENT_KEY = 'sastadawa.currentScan'
