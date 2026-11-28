@@ -68,7 +68,7 @@ public class GeminiService {
                          @Value("${gemini.timeout-ms:30000}") int timeoutMs,
                          @Value("${gemini.retry-attempts:2}") int attempts,
                          @Value("${gemini.fallback-models:gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-flash-lite-latest}") String fallbackModels,
-                         @Value("${gemini.total-timeout-ms:75000}") long totalBudgetMs) {
+                         @Value("${gemini.total-timeout-ms:55000}") long totalBudgetMs) {
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(10_000);
         factory.setReadTimeout(timeoutMs);
@@ -133,28 +133,43 @@ public class GeminiService {
         return withRetries((key, m) -> callGemini(key, m, parts), "understand the medicines");
     }
 
+    /** How long a used-up model (429) or a refused key (403) is skipped before it is tried again. */
+    static final long COOL_DOWN_MS = 15 * 60 * 1000;
+    /** "key#|model" or "key#|*" -> skip until this time. Shared by all scans, so one 429 saves time for the next scan. */
+    private final Map<String, Long> coolingUntil = new java.util.concurrent.ConcurrentHashMap<>();
+
     /**
-     * Tries the main model, retrying once on a passing error. When a model's quota is used up (429), moves on to the
-     * next model in gemini.fallback-models: each Gemini model has its own free daily quota. When every model fails
-     * with one key (quota used up, key rejected), switches to the next key in gemini.backup-api-keys.
+     * Tries every key in order, and with each key every model in order (main model, then gemini.fallback-models):
+     * <ul>
+     *   <li>429 quota used up / 404 model not available: next model (each model has its own free daily quota)</li>
+     *   <li>400 / 403 key invalid or blocked: next key</li>
+     *   <li>5xx, bad reply: the same model once more, then the next model</li>
+     *   <li>timeout: next model at once (a slow model is usually slow again)</li>
+     * </ul>
+     * A used-up model or a blocked key is skipped for {@link #COOL_DOWN_MS}, unless nothing else is left.
+     * Everything together must finish within gemini.total-timeout-ms, so the user's screen always gets an answer.
      */
-    private AiRead withRetries(java.util.function.BiFunction<String, String, String> call, String what) {
+    AiRead withRetries(java.util.function.BiFunction<String, String, String> call, String what) {
         if (!isConfigured())
             throw new IllegalStateException("Gemini API key is not set (GEMINI_API_KEY in sastadawa-api/.env).");
 
+        long now = System.currentTimeMillis();
+        coolingUntil.values().removeIf(until -> until <= now);
+        boolean allCooling = true;
+        for (int k = 0; k < apiKeys.size() && allCooling; k++)
+            for (String m : models) if (!cooling(k, m)) { allCooling = false; break; }
+
         RuntimeException last = null;
-        long deadline = System.currentTimeMillis() + totalBudgetMs;
+        long deadline = now + totalBudgetMs;
         for (int k = 0; k < apiKeys.size(); k++) {
             String key = apiKeys.get(k);
-            if (k > 0) log.warn("Switching to Gemini API key #{}", k + 1);
             models:
             for (String m : models) {
-                for (int attempt = 1; attempt <= attempts; attempt++) {   // retry, as per the risk plan
-                    // keys x models x attempts can add up to minutes: stop before the user's screen gives up
+                if (!allCooling && cooling(k, m)) continue;   // known to fail right now: don't waste time on it
+                for (int attempt = 1; attempt <= attempts; attempt++) {
                     if (System.currentTimeMillis() > deadline) {
                         log.warn("Gemini: gave up after {} ms", totalBudgetMs);
-                        throw new IllegalStateException("The AI service is too slow right now. Please try again in a minute.",
-                                last);
+                        throw new IllegalStateException("The AI service is too slow right now. Please try again in a minute.", last);
                     }
                     try {
                         Prescription p = parse(call.apply(key, m));
@@ -163,22 +178,34 @@ public class GeminiService {
                     } catch (RestClientResponseException e) {
                         last = new IllegalStateException(describe(e), e);
                         int status = e.getStatusCode().value();
-                        if (status == 400 || status == 403) {   // key rejected: try the next key
-                            log.warn("Gemini key #{} rejected ({})", k + 1, status);
+                        if (status == 400 || status == 403) {   // key invalid / blocked: next key
+                            log.warn("Gemini key #{} rejected ({}), trying the next key", k + 1, status);
+                            if (status == 403) coolingUntil.put(k + "|*", System.currentTimeMillis() + COOL_DOWN_MS);
                             break models;
                         }
                         if (status == 429 || status == 404) {   // quota used up / model not available: next model
                             log.warn("Gemini key #{} model {} unavailable ({}), trying the next model", k + 1, m, status);
+                            coolingUntil.put(k + "|" + m, System.currentTimeMillis() + COOL_DOWN_MS);
                             break;
                         }
-                    } catch (Exception e) {
-                        last = new IllegalStateException("Could not " + what + ": " + e.getMessage(), e);
+                        log.warn("Gemini key #{} {} attempt {} failed: {}", k + 1, m, attempt, status);
+                    } catch (org.springframework.web.client.ResourceAccessException e) {   // timeout / network
+                        last = new IllegalStateException("The AI service is too slow right now. Please try again in a minute.", e);
+                        log.warn("Gemini key #{} {} timed out or unreachable, trying the next model: {}", k + 1, m, e.getMessage());
+                        break;
+                    } catch (Exception e) {   // empty or unreadable reply
+                        last = new IllegalStateException("The AI could not " + what + ". Please try again.", e);
+                        log.warn("Gemini key #{} {} attempt {} failed: {}", k + 1, m, attempt, e.getMessage());
                     }
-                    log.warn("Gemini key #{} {} attempt {} failed: {}", k + 1, m, attempt, last.getMessage());
                 }
             }
         }
         throw last;
+    }
+
+    private boolean cooling(int keyIndex, String model) {
+        long now = System.currentTimeMillis();
+        return coolingUntil.getOrDefault(keyIndex + "|*", 0L) > now || coolingUntil.getOrDefault(keyIndex + "|" + model, 0L) > now;
     }
 
     private String callGemini(String apiKey, String model, List<?> parts) {
